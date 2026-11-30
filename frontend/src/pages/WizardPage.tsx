@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  api, bacteriaLabel, breakpointFamily, categorise, CATEGORIES, categoryLabel, familyLabel, type Antibiotic, type BacteriaIn,
+  api, bacteriaLabel, breakpointFamily, categorise, CATEGORIES, categoryLabel, familyLabel, type BacteriaIn,
   type Breakpoint, type Circle, type Identification,
   type ExperimentDetail, type UploadResult,
 } from "../api";

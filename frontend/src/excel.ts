@@ -5,8 +5,8 @@ import {
   breakpointFamily, categoryLabel, CUSTOM_BREAKPOINTS_LABEL, familyLabel, standardLabel, type Antibiotic, type Download,
   type CustomAntibiotic, type ExperimentDetail, type Family, type Measurement, type Standard,
 } from "./api";
-import { CATEGORY_NAME, evaluate, EXPERT_SYSTEM_SOURCES, FREE_TEXT_TESTS, SUPPLEMENTARY_TESTS } from "./expertRules";
-import { analyse, detectPhenotypes, PHENOTYPE_SOURCES, STAGE_LABEL, STATUS_LABEL as PHENOTYPE_STATUS, type PhenotypeStatus } from "./phenotypes";
+import { CATEGORY_NAME, EXPERT_SYSTEM_SOURCES, FREE_TEXT_TESTS, SUPPLEMENTARY_TESTS } from "./expertRules";
+import { analyse, PHENOTYPE_SOURCES, STAGE_LABEL, STATUS_LABEL as PHENOTYPE_STATUS, type PhenotypeStatus } from "./phenotypes";
 import { antibioticClass } from "./results";
 import { QC_SOURCE, qcResult, qcStrain, rangeLabel, STATUS_LABEL, type QcStrain } from "./qc";
 import { workbook, type Cell, type Sheet } from "./xlsx";
