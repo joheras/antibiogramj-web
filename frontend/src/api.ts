@@ -110,6 +110,8 @@ export interface Api {
 
   upload(file: File): Promise<UploadResult>;
   uploadImage(id: string, stage: "original" | "working", version?: number): Promise<string>;
+  /** Rotate the uploaded image by quarter turns clockwise (negative: anticlockwise), before cropping. */
+  rotate(id: string, turns: number): Promise<{ width: number; height: number }>;
   process(id: string, crop: Circle | null, autoContrast: boolean): Promise<{ width: number; height: number }>;
   detectDisks(id: string): Promise<{ disks: Circle[] }>;
   identify(id: string, disks: Circle[], context?: { family_id: number; standard_id: number }): Promise<{ results: Identification[] }>;

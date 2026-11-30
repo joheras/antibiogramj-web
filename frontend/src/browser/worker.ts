@@ -188,6 +188,14 @@ const commands = {
     return { width: original.width, height: original.height, plate, quality, png: await encode(original, "image/jpeg", 0.9) };
   },
 
+  /** Rotate the original image by quarter turns (Pre-processing, before cropping). */
+  async rotate(args: { uploadId: string; turns: number }) {
+    const s = session(args.uploadId);
+    s.original = C.rotateQuarter(s.original, args.turns);
+    s.working = undefined;
+    return { width: s.original.width, height: s.original.height, png: await encode(s.original, "image/jpeg", 0.9) };
+  },
+
   async process(args: { uploadId: string; crop: C.Circle | null; autoContrast: boolean; maxSide: number }, report: Report) {
     const { cv } = await loadCv(report);
     report("Pre-processing the image…");

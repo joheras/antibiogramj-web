@@ -190,6 +190,14 @@ export default function HelpPage() {
               its handle to resize it so that it follows the rim of the dish; everything outside is discarded.
               <b> Automatic selection</b> restores the detected circle, <b>Use the whole image</b> skips the crop.
               Keep <b>Automatic brightness &amp; contrast</b> on unless the image is already well exposed.</p>
+            <ul>
+              <li><b>Rotate left / right</b> turns the photo by 90° (without losing quality) before it is cropped, e.g. a
+                photo taken sideways; the saved plate image keeps that orientation.</li>
+              <li>For <b>small adjustments</b> use the arrow buttons of the panel to move the circle and the
+                <b> − / +</b> stepper or the number field to change its diameter (in pixels). Hold a button to repeat. On a
+                computer the arrow keys move the circle and <kbd>+</kbd> / <kbd>−</kbd> resize it; hold <kbd>Shift</kbd> for
+                steps ten times bigger.</li>
+            </ul>
             <Figure src={step2} caption="Step 2: the detected plate (cyan circle)." />
 
             <h3><span className="step-num">3</span>Disks</h3>
@@ -197,7 +205,9 @@ export default function HelpPage() {
               and that it fits the border of the disk: drag to move it, use the handle to resize it, <b>Add disk</b> and
               click on the image for a missing one, select one and press <b>Delete disk</b> (or <kbd>Delete</kbd>) to
               remove a false detection. The <b>disk diameter</b> (6 mm for standard disks) gives the scale used to
-              convert pixels to millimetres, so the disk circles must be accurate.</p>
+              convert pixels to millimetres, so the disk circles must be accurate. For small adjustments, select a disk and
+              use the arrow buttons and the diameter stepper (or the arrow keys, <kbd>+</kbd> / <kbd>−</kbd> and
+              <kbd>Shift</kbd>), as in pre-processing.</p>
             <Figure src={step3} caption="Step 3: 7 disks detected; scale 19.6 px/mm." />
 
             <h3><span className="step-num">4</span>Antibiotics</h3>
@@ -206,7 +216,10 @@ export default function HelpPage() {
               <i>AN</i> for amikacin). Disks read with high confidence are marked <span className="auto">auto</span>. When
               the code cannot be read with confidence, the antibiotic suggested by the stored disk images is marked
               <span className="auto review">check</span> and the most likely readings are shown as <b>Read as</b> buttons:
-              click one to choose it. Correct any wrong or empty entry with the dropdown (antibiotics are grouped by class).
+              click one to choose it. Correct any wrong or empty entry with the antibiotic field: click it (the full list,
+              grouped by class, opens) and type part of the name, the code printed on the disk or the disk content, e.g.
+              <i>cefot</i>, <i>CTX</i> or <i>30</i> (accents and capitals do not matter); choose with the mouse or with
+              <kbd>↑</kbd> / <kbd>↓</kbd> and <kbd>Enter</kbd>.
               When you save the plate, AntibiogramJ also learns the appearance of the confirmed disks, so recognition
               improves with use. The same antibiotic cannot be assigned to two disks.</p>
             {MODE === "browser" && <p className="muted small">The first time, the recognition model (a few MB) is
@@ -227,6 +240,11 @@ export default function HelpPage() {
               <li><b>Mark as checked</b> once you have verified the zone; it jumps to the next unchecked antibiotic.</li>
             </ul>
             <p>Press <b>Save plate</b> when all antibiotics are checked (you are warned otherwise).</p>
+            <p id="several-plates"><b>Several plates in one photo.</b> Press <b>Save and analyse another plate of this
+              photo</b> instead: the plate is saved and the wizard goes back to the first step with the same photo (and the
+              same rotation), so you can choose the organism of the next plate (the antibiogram just used is preselected).
+              In pre-processing the plates already analysed are shown as green dashed circles and the crop circle is placed
+              on another plate; adjust it and continue as usual. Each plate is saved as its own plate record.</p>
             <Figure src={step5} caption="Step 5: the measured zones of the example. Tetracycline and amoxicillin-clavulanic acid show no inhibition (6 mm)." />
             <Legend />
           </section>

@@ -1,0 +1,24 @@
+.combo { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.combo-field { position: relative; display: flex; }
+.combo-field input { padding-right: 26px; text-overflow: ellipsis; }
+.combo-field input.empty::placeholder { color: var(--muted); }
+.combo-caret { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; font-size: 0.8rem; }
+/* In the flow of the page (not floating), so the scrolling side panel never clips it. */
+.combo-list {
+  list-style: none; margin: 4px 0 0; padding: 4px; max-height: min(280px, 45vh); overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow);
+}
+.combo-list li[role="option"] {
+  display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; color: var(--text); font-size: 0.9rem;
+}
+.combo-list li.active { background: var(--accent-soft); }
+.combo-list li.chosen .combo-name { font-weight: 600; }
+.combo-name { flex: 1; min-width: 0; }
+.combo-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--muted); flex: none; }
+.combo-meta { font-size: 0.75rem; color: var(--muted); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-group { padding: 8px 8px 2px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
+.combo-empty { padding: 8px; color: var(--muted); font-size: 0.9rem; }
+@media (pointer: coarse) {
+  .combo-field input { min-height: 40px; }
+  .combo-list li[role="option"] { padding: 10px 8px; }
+}

@@ -241,6 +241,10 @@ class UploadOut(BaseModel):
     quality: PhotoQuality
 
 
+class RotateIn(BaseModel):
+    turns: int = Field(ge=-3, le=3)  # quarter turns clockwise (negative: anticlockwise)
+
+
 class ProcessIn(BaseModel):
     crop: CircleIO | None = None  # crop to the bounding box of this circle
     auto_contrast: bool = False

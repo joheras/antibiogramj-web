@@ -11,6 +11,9 @@ import { clearHandoff, currentHandoff, plateSaved } from "../handoff";
 import { genusSuggestions, speciesSuggestions } from "../expertRules";
 import { useImageUrl } from "../components/AsyncImage";
 import ImageEditor, { type EditorCircle } from "../components/ImageEditor";
+import AntibioticSelect, { antibioticOptions } from "../components/AntibioticSelect";
+import CircleNudge from "../components/CircleNudge";
+import { nextPlateCircle, rotateCircle } from "../geometry";
 import PhotoQualityNotice from "../components/PhotoQuality";
 import { QcCell, QcStrainSelect } from "../components/Qc";
 import { qcFamily, qcResult, qcStrain, QC_SOURCE } from "../qc";
@@ -19,7 +22,7 @@ import { useSession } from "../session";
 import { Legend } from "./PlatePage";
 
 const STEPS = ["Organism & image", "Pre-processing", "Disks", "Antibiotics", "Inhibition zones"];
-const COLORS = { disk: "#ff00ff", halo: "#ffd400", s: "#2f6fff", r: "#ff3030", crop: "#00e0ff" };
+const COLORS = { disk: "#ff00ff", halo: "#ffd400", s: "#2f6fff", r: "#ff3030", crop: "#00e0ff", done: "#2ecc71" };
 
 interface Disk extends Circle { id: string }
 interface Reading {
@@ -58,6 +61,12 @@ export default function WizardPage() {
   const [crop, setCrop] = useState<Circle | null>(null);
   const [autoContrast, setAutoContrast] = useState(true);
   const [working, setWorking] = useState<{ width: number; height: number; version: number } | null>(null);
+  const [originalVersion, setOriginalVersion] = useState(0);
+  // Quarter turns clockwise applied to the photo, and the plates of this photo already saved (several plates in
+  // one photo): both are re-applied when the photo is uploaded again for its next plate.
+  const [turns, setTurns] = useState(0);
+  const [donePlates, setDonePlates] = useState<Circle[]>([]);
+  const [handoffDone, setHandoffDone] = useState(false);
   // Step 2
   const [disks, setDisks] = useState<Disk[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -97,6 +106,9 @@ export default function WizardPage() {
   };
   useEffect(() => { if (isExample) loadExample(); }, [isExample]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Another photo: start again without rotation or saved plates.
+  useEffect(() => { setTurns(0); setDonePlates([]); }, [file]);
+
   const familyId = target === "new" ? bacteria.family_id : exp?.antibiograms.find((a) => a.id === target)?.family.id ?? 0;
 
   async function run(message: string, fn: () => Promise<void>) {
@@ -115,10 +127,26 @@ export default function WizardPage() {
   const toPreprocessing = () => run("Uploading image and locating the plate…", async () => {
     if (!file) throw new Error("Choose an image of the plate");
     if (target === "new" && !bacteria.family_id) throw new Error("Choose the bacteria family");
-    const up = await api.upload(file);
+    let up = await api.upload(file);
+    if (turns) {
+      const r = await api.rotate(up.upload_id, turns);
+      up = { ...up, width: r.width, height: r.height, plate: up.plate && rotateCircle(up.plate, turns, up.width, up.height) };
+    }
     setUpload(up);
-    setCrop(up.plate);
+    setOriginalVersion((v) => v + 1);
+    setCrop(donePlates.length ? nextPlateCircle(up.plate, donePlates, up.width, up.height) : up.plate);
     setStep(1);
+  });
+
+  const rotate = (t: 1 | -1) => run("Rotating the image…", async () => {
+    const up = upload!;
+    const r = await api.rotate(up.upload_id, t);
+    const turn = (c: Circle) => rotateCircle(c, t, up.width, up.height);
+    setUpload({ ...up, width: r.width, height: r.height, plate: up.plate && turn(up.plate) });
+    setCrop((c) => c && turn(c));
+    setDonePlates((ds) => ds.map(turn));
+    setTurns((x) => (x + t + 4) % 4);
+    setOriginalVersion((v) => v + 1);
   });
 
   const toDisks = () => run("Pre-processing and detecting antibiotic disks…", async () => {
@@ -156,7 +184,8 @@ export default function WizardPage() {
     setStep(4);
   });
 
-  const save = () => run("Saving the plate…", async () => {
+  /** Saves the plate; with `another`, goes back to the first step to analyse another plate of the same photo. */
+  const save = (another = false) => run("Saving the plate…", async () => {
     const unchecked = readings.filter((r) => !r.checked).length;
     if (unchecked && !confirm(`${unchecked} antibiotic(s) have not been checked. Save anyway?`)) return;
     const plate = await api.savePlate({
@@ -172,15 +201,33 @@ export default function WizardPage() {
         interpretation: readings[i].interpretation,
       })),
     });
-    if (handoff) {
+    if (handoff && !handoffDone) {
       await handoff.onSaved?.();
       clearHandoff(handoff);
+      setHandoffDone(true);
     }
     plateSaved(exp!.id);
-    navigate(`/plates/${plate.id}`);
+    if (!another) {
+      navigate(`/plates/${plate.id}`);
+      return;
+    }
+    setExp(await api.experiment(experimentId));
+    setTarget(plate.antibiogram_id);
+    setDonePlates((ds) => [...ds, crop ?? { cx: upload!.width / 2, cy: upload!.height / 2, r: Math.min(upload!.width, upload!.height) / 2 }]);
+    setUpload(null);
+    setWorking(null);
+    setDisks([]);
+    setAntibioticIds([]);
+    setIdents([]);
+    setReadings([]);
+    setSelected(null);
+    setStep(0);
+    window.scrollTo(0, 0);
   });
 
-  const originalSrc = useImageUrl(upload ? () => api.uploadImage(upload.upload_id, "original") : null, [upload?.upload_id]);
+  const originalSrc = useImageUrl(upload ? () => api.uploadImage(upload.upload_id, "original", originalVersion) : null,
+    [upload?.upload_id, originalVersion]);
+  const abOptions = useMemo(() => antibioticOptions(catalog.antibiotics), [catalog.antibiotics]);
   const workingSrc = useImageUrl(upload && working ? () => api.uploadImage(upload.upload_id, "working", working.version) : null,
     [upload?.upload_id, working?.version]) ?? "";
 
@@ -202,7 +249,13 @@ export default function WizardPage() {
           compare with the worked example in <Link to="/help#example">Help</Link>.
         </p>
       )}
-      {handoff && step === 0 && (
+      {donePlates.length > 0 && step === 0 && (
+        <p className="note">
+          <b>{donePlates.length} plate{donePlates.length === 1 ? "" : "s"} of this photo saved.</b> Check the organism of the
+          next plate of the same photo and press <b>Next</b>; the plates already analysed are shown in green.
+        </p>
+      )}
+      {handoff && !handoffDone && step === 0 && (
         <p className="note">{handoff.label} Check the organism data and press <b>Next</b>.</p>
       )}
       {error && <p className="error">{error}</p>}
@@ -219,19 +272,29 @@ export default function WizardPage() {
         <div className="step-layout">
           <ImageEditor
             src={originalSrc ?? ""} width={upload.width} height={upload.height}
-            circles={crop ? [{ id: "crop", ...crop, color: COLORS.crop, edit: "both" }] : []}
+            circles={[
+              ...donePlates.map((c, i): EditorCircle => ({ id: `done${i}`, ...c, color: COLORS.done, dashed: true, label: `✓ ${i + 1}` })),
+              ...(crop ? [{ id: "crop", ...crop, color: COLORS.crop, edit: "both" as const }] : []),
+            ]}
             selectedId="crop" onChange={(_, c) => setCrop(c)}
           />
           <aside className="panel">
             <h2>Pre-processing</h2>
             <PhotoQualityNotice quality={upload.quality} />
             <p className="help">Adjust the circle to the Petri dish: drag it to move it and use the handle to resize it. The image is cropped to the circle.</p>
+            <div className="btn-row">
+              <button onClick={() => rotate(-1)} disabled={!!busy} title="Rotate 90° anticlockwise">⟲ Rotate left</button>
+              <button onClick={() => rotate(1)} disabled={!!busy} title="Rotate 90° clockwise">⟳ Rotate right</button>
+            </div>
+            <CircleNudge circle={crop} onChange={setCrop} width={upload.width} height={upload.height}
+              emptyText="The whole image is used: choose a circle above to crop it." />
             <div className="btn-col">
               <button onClick={() => setCrop(upload.plate)} disabled={!upload.plate}>Automatic selection</button>
               <button onClick={() => setCrop({ cx: upload.width / 2, cy: upload.height / 2, r: Math.min(upload.width, upload.height) / 2 })}>Centred circle</button>
               <button onClick={() => setCrop(null)}>Use the whole image</button>
             </div>
             {!upload.plate && <p className="muted small">The plate could not be located automatically.</p>}
+            <p className="muted small">Several plates in this photo? Analyse one; at the last step choose <b>Save and analyse another plate of this photo</b>.</p>
             <label className="check"><input type="checkbox" checked={autoContrast} onChange={(e) => setAutoContrast(e.target.checked)} /> Automatic brightness &amp; contrast</label>
             <Nav onBack={() => setStep(0)} onNext={toDisks} busy={!!busy} />
           </aside>
@@ -266,6 +329,11 @@ export default function WizardPage() {
               <button className={addMode ? "primary" : ""} onClick={() => setAddMode(!addMode)}>{addMode ? "Tap the image…" : "Add disk"}</button>
               <button disabled={!selected} onClick={() => { setDisks((ds) => ds.filter((d) => d.id !== selected)); setSelected(null); }}>Delete disk</button>
             </div>
+            <CircleNudge
+              circle={disks.find((d) => d.id === selected) ?? null} width={working.width} height={working.height}
+              onChange={(c) => setDisks((ds) => ds.map((d) => (d.id === selected ? { ...d, ...c } : d)))}
+              title={selectedIndex >= 0 ? `Disk ${selectedIndex + 1}` : undefined} emptyText="Tap a disk to fine-tune its position and size."
+            />
             <button className="link" onClick={() => run("Detecting antibiotic disks…", async () => {
               const found = await api.detectDisks(upload!.upload_id);
               setDisks(found.disks.map((d) => ({ ...d, id: newId() })));
@@ -304,7 +372,7 @@ export default function WizardPage() {
                     <span className="num-badge">{i + 1}</span>
                     <div className="ab-main">
                       <div className="ab-line">
-                        <AntibioticSelect value={antibioticIds[i]} onChange={choose} />
+                        <AntibioticSelect options={abOptions} value={antibioticIds[i]} onChange={choose} aria-label={`Antibiotic of disk ${i + 1}`} />
                         {auto && !r.review && <span className="auto" title={r.code_read ? `Code read: ${r.code_read}` : "Recognised automatically"}>auto</span>}
                         {auto && r.review && <span className="auto review" title="Recognised by a stored template; the printed code could not be read with confidence">check</span>}
                       </div>
@@ -337,7 +405,8 @@ export default function WizardPage() {
         <HaloStep
           src={workingSrc} width={working.width} height={working.height} disks={disks} antibioticIds={antibioticIds as number[]}
           readings={readings} setReadings={setReadings} pxPerMm={pxPerMm} diskMm={diskMm} exp={exp} target={target} qcId={bacteria.qc_strain}
-          selected={selected} setSelected={setSelected} onBack={() => setStep(3)} onSave={save} busy={!!busy}
+          selected={selected} setSelected={setSelected} onBack={() => setStep(3)} onSave={() => save()}
+          onSaveAnother={() => save(true)} busy={!!busy}
         />
       )}
     </div>
@@ -427,31 +496,12 @@ function StepOrganism({ exp, target, setTarget, bacteria, setBacteria, file, set
   );
 }
 
-// ------------------------------------------------------------------ step 3
-function AntibioticSelect({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
-  const { catalog } = useSession();
-  const groups = useMemo(() => {
-    const m = new Map<string, typeof catalog.antibiotics>();
-    for (const a of catalog.antibiotics) m.set(a.drug_class, [...(m.get(a.drug_class) ?? []), a]);
-    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [catalog.antibiotics]);
-  return (
-    <select value={value ?? ""} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
-      <option value="">— choose antibiotic —</option>
-      {groups.map(([cls, abs]) => (
-        <optgroup key={cls} label={cls}>
-          {abs.map((a) => <option key={a.id} value={a.id}>{a.name} {a.disk_content}</option>)}
-        </optgroup>
-      ))}
-    </select>
-  );
-}
-
 // ------------------------------------------------------------------ step 4
-function HaloStep({ src, width, height, disks, antibioticIds, readings, setReadings, pxPerMm, diskMm, exp, target, qcId, selected, setSelected, onBack, onSave, busy }: {
+function HaloStep({ src, width, height, disks, antibioticIds, readings, setReadings, pxPerMm, diskMm, exp, target, qcId, selected, setSelected, onBack, onSave, onSaveAnother, busy }: {
   src: string; width: number; height: number; disks: Disk[]; antibioticIds: number[]; readings: Reading[];
   setReadings: React.Dispatch<React.SetStateAction<Reading[]>>; pxPerMm: number; diskMm: number; exp: ExperimentDetail;
-  target: "new" | number; qcId: string; selected: string | null; setSelected: (id: string | null) => void; onBack: () => void; onSave: () => void; busy: boolean;
+  target: "new" | number; qcId: string; selected: string | null; setSelected: (id: string | null) => void; onBack: () => void; onSave: () => void;
+  onSaveAnother: () => void; busy: boolean;
 }) {
   const { catalog } = useSession();
   const qc = qcStrain(target === "new" ? qcId : exp.antibiograms.find((a) => a.id === target)?.qc_strain);
@@ -561,6 +611,9 @@ function HaloStep({ src, width, height, disks, antibioticIds, readings, setReadi
           }}>{reading.checked ? "Checked ✓" : "Mark as checked"}</button>
         </div>
 
+        <button onClick={onSaveAnother} disabled={busy} title="Saves this plate and goes back to the first step with the same photo">
+          Save and analyse another plate of this photo
+        </button>
         <div className="nav">
           <button onClick={onBack} disabled={busy}>Back</button>
           <span className="nav-info">

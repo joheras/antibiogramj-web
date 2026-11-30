@@ -423,6 +423,15 @@ export const localApi: Api = {
     return url;
   },
 
+  async rotate(id, turns) {
+    const u = uploads.get(id);
+    if (!u) throw notFound();
+    const res = await call("rotate", { uploadId: id, turns });
+    URL.revokeObjectURL(u.original);
+    u.original = URL.createObjectURL(res.png);
+    return { width: res.width, height: res.height };
+  },
+
   async process(id, crop, autoContrast) {
     const u = uploads.get(id);
     if (!u) throw notFound();
