@@ -254,8 +254,10 @@ internal share served over HTTP(S)); it uses hash URLs, so no rewrite rules are 
   photos to `AntibiogramJ/Inbox`, and an **Inbox** on the computer that opens the wizard with them (plus a local
   multi-photo import queue that needs no cloud). Google Identity Services token model, scope `drive.file` only,
   token kept in memory; no server of ours is involved. Enabled by `VITE_GOOGLE_CLIENT_ID` in
-  `frontend/.env.browser`; setup and design in [docs/google-drive.md](docs/google-drive.md). Privacy policy:
-  `public-browser/privacy.html`.
+  `frontend/.env.browser`; setup and design in [docs/google-drive.md](docs/google-drive.md). Public
+  [privacy policy](https://joheras.github.io/antibiogramj-web/privacy.html) and
+  [terms of service](https://joheras.github.io/antibiogramj-web/terms.html) (`public-browser/privacy.html`,
+  `public-browser/terms.html`), also used for the Google OAuth consent screen.
 * OpenCV.js lacks `pyrMeanShiftFiltering`; `src/browser/cv.ts` implements it following OpenCV's code and it is
   identical pixel by pixel to `cv2.pyrMeanShiftFiltering`. Plate, disks, codes and halos match the Python backend.
 * The OCR (`src/browser/ocr.ts`, onnxruntime-web on one WASM thread) and its model are downloaded from the site

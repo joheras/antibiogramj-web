@@ -95,7 +95,7 @@ export default function App() {
       </main>
       {MODE === "browser" && (
         <footer className="footer muted small">
-          AntibiogramJ · <Link to="/help">Help</Link> · <a href="privacy.html">Privacy policy</a>
+          AntibiogramJ · <Link to="/help">Help</Link> · <a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms of service</a>
         </footer>
       )}
     </SessionContext.Provider>
