@@ -28,20 +28,35 @@ It comes in two flavours built from the same React frontend:
 |---|---|
 | Users / labs (no password) | Accounts with e-mail + password (bcrypt), lab, city, country |
 | Experiments → antibiograms → plates | Same model; one owner per experiment |
-| Wizard: bacteria data, crop, brightness/contrast, disks, disk size, codes, halos, annotation | Same 5 steps; annotated image generated on save |
+| Wizard: bacteria data, crop, brightness/contrast, disks, disk size, codes, halos, annotation | Same 5 steps; annotated image generated on save; **rotate the photo** (90°), **several plates from one photo**, fine adjustment of the plate/disk circles (arrow buttons and keys, numeric size stepper) and a **searchable antibiotic picker** (name, code or disk content, accents and case ignored) |
 | Disk codes recognised by templates in `antibiotics/<id>/` | **OCR of the printed code** (any antibiotic of the catalogue, other manufacturers' codes) with a confidence; bundled + learned templates (up to 10 per antibiotic **per user**) as fallback |
 | Standards EUCAST 6.0 + CLSI 2015 (AntibiogramJXML) | Same files + **EUCAST 16.1** (default for new experiments) |
-| Export experiment to Excel | `.xlsx` with a summary sheet + one sheet per antibiogram |
-| Expert-rules system (stub: intrinsic resistance, exceptional phenotypes, interpretive rules) | **EUCAST expert system** and **resistance phenotypes** (ESBL, AmpC, carbapenemases MBL/KPC/OXA-48-like, MRSA) with combination disks (see below) |
+| Export experiment to Excel | `.xlsx` with a summary sheet + one sheet per antibiogram, with the antibiotic class |
+| Results table | **Antibiotic class** column, tables **sortable** by any column (remembered per browser) and optional grouping by class |
+| Expert-rules system (stub: intrinsic resistance, exceptional phenotypes, interpretive rules) | **EUCAST expert system** and **resistance phenotypes** (ESBL, AmpC, carbapenemases MBL/KPC/OXA-48-like, MRSA) with combination disks, and a **manual ESBL decision** (confirmed / not an ESBL producer, with a reason) that overrides the automatic result (see below) |
 | – | **Quality control** with the EUCAST QC strains (QC Tables v 16.0) and **photo quality checks** (see below) |
 | – | **Reinterpretation** of an experiment with another standard or version, keeping the original results (see below) |
 | – | **Custom antibiotics** with breakpoints of the lab (manual or Excel import), **blank disks**, and the same antibiotic on several disks (see below) |
 | Desktop only | **Phones and tablets**: touch editing (pinch-zoom, larger handles), camera capture, compact layout; the browser version installs as an app (PWA) and works offline |
-| – | Browser version: optional **Google Drive** backups and a **phone → computer** flow (Capture on the phone, Inbox on the computer); local multi-photo import queue |
+| – | Browser version: optional **Google Drive** backups, **sync between computers**, **sharing experiments** with other Google accounts, and a **phone → computer** flow (Capture on the phone, Inbox on the computer); local multi-photo import queue |
 
 Not yet ported: searches (by antibiotic / strains / antibiograms), editable abbreviations, loading new standards
 from the UI, and export/import of experiments as files in the server version (the browser version has Back up /
 Restore and Google Drive).
+
+### Analysis wizard
+
+* **Rotation** (step 2, Pre-processing): *Rotate left / Rotate right* turn the photo by 90° without loss
+  (`POST /api/analysis/uploads/{id}/rotate` in the server, `rotateQuarter` in `src/browser/cv.ts`, checked against
+  `cv2.rotate` by `validate:cv`); the circles already placed turn with it.
+* **Several plates in one photo**: *Save and analyse another plate of this photo* saves the plate and goes back to
+  step 2 with the same photo and rotation; the plates already saved are drawn dashed and the crop circle is placed
+  on another plate. Each plate is saved as its own record.
+* **Fine adjustment** of the crop circle (step 2) and of the selected disk (step 3) with `CircleNudge`: arrow buttons
+  (hold to repeat), a diameter stepper, and the keyboard (arrows to move, +/− to resize, Shift for bigger steps).
+* **Searchable antibiotic picker** (step 4, `components/AntibioticSelect.tsx`): an accessible combobox that finds an
+  antibiotic by name, printed code or disk content, ignoring accents and case; custom antibiotics are listed first,
+  then the catalogue by drug class.
 
 ### Breakpoint standards
 
@@ -178,6 +193,13 @@ in the **Resistance phenotypes** panel of the experiment and plate pages, and is
 antibiogram and a *Phenotypes* sheet). Results are **presumptive**: they never change the categories, and must be
 confirmed (genotypically for carbapenemases and whenever unclear).
 
+**Manual ESBL decision.** *ESBL decision* in the panel sets the ESBL result by hand — *ESBL producer (confirmed)*
+(e.g. confirmed by PCR elsewhere) or *Not an ESBL producer* — with an optional reason, for the cases in which the
+laboratory knows better than the disks. It is stored with the antibiogram's supplementary tests
+(`esbl_override`, `esbl_override_reason`; old data stays valid), takes precedence over the disks and recorded
+tests, warns when it differs from the automatic result, is used by the expert rules that depend on ESBL
+production, and is exported to Excel.
+
 | Phenotype | Screening (routine disks) | Phenotypic confirmation |
 |---|---|---|
 | ESBL, Enterobacterales (chapter 3) | cefotaxime 5 µg <21, ceftriaxone 30 µg <23, ceftazidime 10 µg <22, cefpodoxime 10 µg <21 mm (Table 1) | combination disks ± clavulanic acid 10 µg: increase ≥5 mm (3.4.2 A; CDT 2019). Cefotaxime 5 + ceftazidime 10 µg (group 1); cefepime 30 µg for species with chromosomal AmpC and cefoxitin <19 mm (3.4.1 B, 3.4.3); DDST recorded by the user. False positives (K1 of *K. oxytoca*, ...) and masking by MBL/KPC are noted |
@@ -246,7 +268,9 @@ npm run build:browser   # static site in dist-browser/ (~31 MB: OpenCV.js, onnxr
 npm run validate:cv     # checks the OpenCV.js and OCR ports against the Python results (tests/images/1.tiff)
 npm run test:rules      # checks the EUCAST expert system on synthetic isolates
 npm run test:phenotypes # checks the resistance phenotypes (ESBL, AmpC, carbapenemases, MRSA)
-npm run test:drive      # checks the Google Drive client against a mocked Drive API
+npm run test:drive      # checks the Google Drive client and the sync engine against a mocked Drive API
+npm run test:results    # checks the sorting and grouping of the results tables
+npm run test:custom     # checks custom antibiotics, blank disks and repeated antibiotics
 ```
 
 `dist-browser/` can be published on any static host (GitHub Pages, Netlify, a university web server, an
@@ -264,7 +288,10 @@ internal share served over HTTP(S)); it uses hash URLs, so no rewrite rules are 
   and the wizard uses a compact step indicator and a sticky action bar on small screens.
 * Data lives in the browser's IndexedDB of that site: **Back up** saves everything (experiments, images, learned
   templates) to one `.json` file and **Restore** adds a backup's experiments. Clearing the site data deletes it.
-* **Google Drive (optional)**: save/load experiments to the user's own Drive, phone **Capture** mode that sends
+* **Google Drive (optional)**: save/load experiments to the user's own Drive, **keep all experiments in sync**
+  between the user's computers (one file per experiment in `AntibiogramJ/Sync`, conflicts and deletions handled),
+  **share an experiment** with another Google account (can view / can edit; the recipient opens it with the Google
+  Picker, which needs `VITE_GOOGLE_API_KEY`), phone **Capture** mode that sends
   photos to `AntibiogramJ/Inbox`, and an **Inbox** on the computer that opens the wizard with them (plus a local
   multi-photo import queue that needs no cloud). Google Identity Services token model, scope `drive.file` only,
   token kept in memory; no server of ours is involved. Enabled by `VITE_GOOGLE_CLIENT_ID` in
