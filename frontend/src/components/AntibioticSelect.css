@@ -13,7 +13,7 @@
 }
 .combo-list li.active { background: var(--accent-soft); }
 .combo-list li.chosen .combo-name { font-weight: 600; }
-.combo-name { flex: 1; min-width: 0; }
+.combo-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .combo-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--muted); flex: none; }
 .combo-meta { font-size: 0.75rem; color: var(--muted); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .combo-group { padding: 8px 8px 2px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
@@ -22,3 +22,4 @@
   .combo-field input { min-height: 40px; }
   .combo-list li[role="option"] { padding: 10px 8px; }
 }
+@media (max-width: 560px) { .combo-meta { display: none; } }

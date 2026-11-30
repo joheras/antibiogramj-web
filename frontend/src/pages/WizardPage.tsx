@@ -243,7 +243,7 @@ export default function WizardPage() {
         {STEPS.map((s, i) => <li key={s} className={i === step ? "current" : i < step ? "done" : ""}><span>{i + 1}</span>{s}</li>)}
       </ol>
       <p className="stepper-compact" aria-hidden>Step {step + 1}/{STEPS.length} · <b>{STEPS[step]}</b></p>
-      {isExample && (
+      {isExample && !donePlates.length && (
         <p className="note">
           <b>Example plate.</b> The organism and the image are already filled in: press <b>Next</b> at every step and
           compare with the worked example in <Link to="/help#example">Help</Link>.
