@@ -5,6 +5,8 @@ import AntibioticTags from "../components/AntibioticTags";
 import { useImageUrl } from "../components/AsyncImage";
 import CategoryBadge from "../components/CategoryBadge";
 import PhenotypesPanel from "../components/PhenotypesPanel";
+import { OrderBar, SortTh, useResultsOrder } from "../components/ResultsOrder";
+import { antibioticClass, groupRows } from "../results";
 import { detectPhenotypes } from "../phenotypes";
 import { QcCell } from "../components/Qc";
 import { qcStrain, qcResult, type QcStrain } from "../qc";
@@ -19,6 +21,7 @@ export default function PlatePage() {
   const [error, setError] = useState<string | null>(null);
   const [qc, setQc] = useState<QcStrain | undefined>(undefined);
   const [antibiogram, setAntibiogram] = useState<Antibiogram | undefined>(undefined);
+  const [order, setOrder] = useResultsOrder();
   useEffect(() => {
     api.plate(id).then(async (p) => {
       setPlate(p);
@@ -47,6 +50,8 @@ export default function PlatePage() {
   if (plate.measurements.some((m) => m.antibiotic.custom)) standards.push(CUSTOM_BREAKPOINTS_LABEL);
   const counts = antibioticCounts(plate.measurements);
   const reinterpreted = plate.measurements.some((m) => m.original_standard_id != null);
+  const rows = plate.measurements.map((m, index) => ({ m, plate: 1, index }));
+  const columns = 7 + (qc ? 1 : 0) + (reinterpreted ? 1 : 0);
 
   return (
     <div className="page">
@@ -81,14 +86,25 @@ export default function PlatePage() {
           <Legend />
         </div>
         <div className="table-wrap">
+          {rows.length > 0 && <OrderBar order={order} onOrder={setOrder} />}
           <table>
-            <thead><tr><th>Antibiotic</th><th className="num">Diameter</th>{qc && <th>QC range</th>}<th>Breakpoints</th><th>Category</th>{reinterpreted && <th>Original</th>}<th>Microcol.</th><th>Interpretation</th></tr></thead>
+            <thead><tr>
+              <SortTh k="antibiotic" order={order} onOrder={setOrder}>Antibiotic</SortTh>
+              <SortTh k="class" order={order} onOrder={setOrder} title="Antibiotic class">Class</SortTh>
+              <SortTh k="diameter" order={order} onOrder={setOrder} className="num">Diameter</SortTh>
+              {qc && <th>QC range</th>}<th>Breakpoints</th>
+              <SortTh k="category" order={order} onOrder={setOrder}>Category</SortTh>
+              {reinterpreted && <th>Original</th>}<th>Microcol.</th><th>Interpretation</th>
+            </tr></thead>
             <tbody>
-              {plate.measurements.map((m) => (
+              {groupRows(rows, order).flatMap((g) => [
+                ...(g.name ? [<tr key={`class-${g.name}`} className="class-group"><td colSpan={columns}>{g.name}</td></tr>] : []),
+                ...g.rows.map(({ m }) => (
                 <tr key={m.id}>
                   <td>{m.antibiotic.name} <span className="muted">{m.antibiotic.disk_content}</span>
                     <AntibioticTags m={m} count={counts.get(m.antibiotic.id)} />
                     {m.breakpoint?.case && <div className="muted small">{m.breakpoint.case}</div>}</td>
+                  <td className="muted small">{antibioticClass(m.antibiotic)}</td>
                   <td className="num">{m.diameter_mm.toFixed(1)} mm</td>
                   {qc && <td><QcCell strain={qc} measurement={m} /></td>}
                   <td className="muted">{m.breakpoint?.available && m.breakpoint.susceptible !== null
@@ -101,7 +117,7 @@ export default function PlatePage() {
                   <td>{m.microcolonies ? "Yes" : "No"}</td>
                   <td>{m.interpretation}</td>
                 </tr>
-              ))}
+                ))])}
             </tbody>
           </table>
           {antibiogram && !qc && <>

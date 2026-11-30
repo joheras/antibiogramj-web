@@ -12,7 +12,7 @@ import * as db from "./db";
 import type { LexiconEntry } from "./ocr";
 import type { Annotation, Commands } from "./worker";
 import { experimentWorkbook } from "../excel";
-import { SUPPLEMENTARY_TESTS } from "../expertRules";
+import { FREE_TEXT_TESTS, SUPPLEMENTARY_TESTS } from "../expertRules";
 import { qcStrain } from "../qc";
 import { reportProgress } from "../progress";
 
@@ -157,10 +157,13 @@ const cleanQc = (id: string | undefined) => (qcStrain(id) ? id! : "");
 
 /** Only the known tests and options are stored. */
 function cleanTests(tests: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(SUPPLEMENTARY_TESTS.flatMap((t) => {
+  return Object.fromEntries([...SUPPLEMENTARY_TESTS.flatMap((t) => {
     const v = tests[t.key];
     return t.options.some((o) => o.value === v) ? [[t.key, v]] : [];
-  }));
+  }), ...Object.entries(FREE_TEXT_TESTS).flatMap(([key, { max }]) => {
+    const v = typeof tests[key] === "string" ? tests[key].trim().slice(0, max) : "";
+    return v ? [[key, v]] : [];
+  })]);
 }
 interface MeasurementRec {
   antibiotic_id: number; breakpoint_id: number | null; standard_id: number; disk_cx: number; disk_cy: number;

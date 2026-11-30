@@ -178,9 +178,13 @@ def test_full_analysis_flow(alice, bob):
     # Organism data and supplementary tests of the expert system
     ab_id = detail["antibiograms"][0]["id"]
     update = {"genus": "Escherichia", "species": "coli", "strain": "7825", "sample": "1", "comments": "edited",
-              "supplementary_tests": {"esbl": "positive", "carbapenemase": "OXA-48"}}
+              "supplementary_tests": {"esbl": "positive", "carbapenemase": "OXA-48", "esbl_override": "excluded",
+                                      "esbl_override_reason": "Chromosomal K1 (K. oxytoca)", "esbl_report": "resistant"}}
     assert bob.patch(f"/api/antibiograms/{ab_id}", json=update).status_code == 404
     assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "supplementary_tests": {"esbl": "maybe"}}).status_code == 422
+    assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "supplementary_tests": {"esbl_override": "maybe"}}).status_code == 422
+    assert alice.patch(f"/api/antibiograms/{ab_id}",
+                       json={**update, "supplementary_tests": {"esbl_override_reason": "x" * 301}}).status_code == 422
     assert alice.patch(f"/api/antibiograms/{ab_id}", json=update).status_code == 204
     edited = alice.get(f"/api/experiments/{exp['id']}").json()["antibiograms"][0]
     assert edited["comments"] == "edited" and edited["supplementary_tests"] == update["supplementary_tests"]
@@ -193,8 +197,8 @@ def test_full_analysis_flow(alice, bob):
     wb = load_workbook(BytesIO(r.content))
     assert wb.sheetnames == ["Summary", "Antibiogram 1"]
     assert wb["Summary"].max_row == 6 + 7
-    assert "Susceptible, increased exposure" not in {c.value for c in wb["Summary"]["L"]}  # EUCAST 6.0: I = Intermediate
-    assert {c.value for c in wb["Summary"]["U"]} == {None, "QC result"}  # not a QC strain
+    assert "Susceptible, increased exposure" not in {c.value for c in wb["Summary"]["M"]}  # EUCAST 6.0: I = Intermediate
+    assert {c.value for c in wb["Summary"]["V"]} == {None, "QC result"}  # not a QC strain
 
     # Quality control: the antibiogram marked as E. coli ATCC 25922
     assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "qc_strain": "ATCC 99999"}).status_code == 422
@@ -203,8 +207,8 @@ def test_full_analysis_flow(alice, bob):
     wb = load_workbook(BytesIO(alice.get(f"/api/experiments/{exp['id']}/export.xlsx").content))
     rows = {r[7]: r for r in wb["Summary"].iter_rows(min_row=7, values_only=True)}
     assert wb["Summary"]["B4"].value.startswith("EUCAST QC Tables v 16.0")
-    assert rows["Chloramphenicol"][17:21] == ("ATCC 25922", "21-27", "24", "In range")  # ~22.8 mm
-    assert rows["Ampicillin"][17:21] == ("ATCC 25922", "15-22", "18-19", "Out of range (too small)")  # no zone
+    assert rows["Chloramphenicol"][18:22] == ("ATCC 25922", "21-27", "24", "In range")  # ~22.8 mm
+    assert rows["Ampicillin"][18:22] == ("ATCC 25922", "15-22", "18-19", "Out of range (too small)")  # no zone
     assert wb["Antibiogram 1"]["A8"].value == "QC strain"
 
     # Reinterpretation with another standard: a new experiment, the original is not modified

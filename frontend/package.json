@@ -14,6 +14,7 @@
     "test:rules": "node --experimental-strip-types --no-warnings scripts/test-expert-rules.mts",
     "test:phenotypes": "node --experimental-strip-types --no-warnings scripts/test-phenotypes.mts",
     "test:drive": "node --experimental-strip-types --no-warnings scripts/test-drive.mts",
+    "test:results": "node --experimental-strip-types --no-warnings scripts/test-results.mts",
     "test:custom": "node --experimental-strip-types --no-warnings scripts/test-custom-antibiotics.mts"
   },
   "dependencies": {

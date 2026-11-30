@@ -8,11 +8,13 @@ import CategoryBadge from "../components/CategoryBadge";
 import AntibiogramEditor from "../components/AntibiogramEditor";
 import ExpertRulesPanel from "../components/ExpertRulesPanel";
 import PhenotypesPanel from "../components/PhenotypesPanel";
-import { detectPhenotypes } from "../phenotypes";
+import { OrderBar, SortTh, useResultsOrder } from "../components/ResultsOrder";
+import { analyse } from "../phenotypes";
+import { antibioticClass, groupRows } from "../results";
 import { QcCell, QcPanel } from "../components/Qc";
 import { qcStrain } from "../qc";
 import ReinterpretPanel from "../components/ReinterpretPanel";
-import { CATEGORY_NAME, evaluate } from "../expertRules";
+import { CATEGORY_NAME } from "../expertRules";
 import { useSession } from "../session";
 import { SaveExperimentButton } from "virtual:browser-ui";
 
@@ -24,6 +26,7 @@ export default function ExperimentPage() {
   const [exp, setExp] = useState<ExperimentDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
+  const [order, setOrder] = useResultsOrder();
 
   const load = useCallback(() => {
     api.experiment(id).then(setExp).catch((e) => setError(e.message));
@@ -98,9 +101,15 @@ export default function ExperimentPage() {
           <p className="muted">Use <b>Add plate</b> to analyse an antibiogram image.</p>
         </div>
       ) : exp.antibiograms.map((a) => {
-        const evaluation = evaluate(a, exp.standard);
+        const { report, evaluation } = analyse(a, exp.standard);
         const qc = qcStrain(a.qc_strain);
         const counts = antibioticCounts(a.plates.flatMap((p) => p.measurements));
+        const rows = a.plates.flatMap((p, i) => p.measurements.map((m) => ({ m, plate: i + 1 })))
+          .map((r, index) => {
+            const category = evaluation.reported.get(r.m.id)?.category;
+            return { ...r, index, reported: category ? CATEGORY_NAME[category] : null };
+          });
+        const columns = 9 + (qc ? 1 : 0) + (reinterpreted ? 1 : 0);
         return (
         <section key={a.id} className="card antibiogram">
           <div className="section-head">
@@ -133,18 +142,33 @@ export default function ExperimentPage() {
             ))}
           </div>
 
+          {rows.length > 0 && <OrderBar order={order} onOrder={setOrder} />}
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Antibiotic</th><th>Code</th><th>Plate</th><th className="num">Diameter</th>{qc && <th>QC range</th>}<th>Category</th><th title="Category to report after applying the expert rules">Reported</th>{reinterpreted && <th title="Category of the first interpretation, with its standard">Original</th>}<th>Microcolonies</th><th>Interpretation</th></tr>
+                <tr>
+                  <SortTh k="antibiotic" order={order} onOrder={setOrder}>Antibiotic</SortTh>
+                  <th>Code</th>
+                  <SortTh k="class" order={order} onOrder={setOrder} title="Antibiotic class">Class</SortTh>
+                  <SortTh k="plate" order={order} onOrder={setOrder}>Plate</SortTh>
+                  <SortTh k="diameter" order={order} onOrder={setOrder} className="num">Diameter</SortTh>
+                  {qc && <th>QC range</th>}
+                  <SortTh k="category" order={order} onOrder={setOrder}>Category</SortTh>
+                  <SortTh k="reported" order={order} onOrder={setOrder} title="Category to report after applying the expert rules">Reported</SortTh>
+                  {reinterpreted && <th title="Category of the first interpretation, with its standard">Original</th>}
+                  <th>Microcolonies</th><th>Interpretation</th>
+                </tr>
               </thead>
               <tbody>
-                {a.plates.flatMap((p, i) => p.measurements.map((m) => (
+                {groupRows(rows, order).flatMap((g) => [
+                  ...(g.name ? [<tr key={`class-${g.name}`} className="class-group"><td colSpan={columns}>{g.name}</td></tr>] : []),
+                  ...g.rows.map(({ m, plate }) => (
                   <tr key={m.id}>
                     <td>{m.antibiotic.name} <span className="muted">{m.antibiotic.disk_content}</span>
                       <AntibioticTags m={m} count={counts.get(m.antibiotic.id)} /></td>
                     <td>{m.antibiotic.code}</td>
-                    <td>{i + 1}</td>
+                    <td className="muted small">{antibioticClass(m.antibiotic)}</td>
+                    <td>{plate}</td>
                     <td className="num">{m.diameter_mm.toFixed(1)} mm</td>
                     {qc && <td><QcCell strain={qc} measurement={m} /></td>}
                     <td><CategoryBadge category={m.category} standard={exp.standard} /></td>
@@ -162,7 +186,7 @@ export default function ExperimentPage() {
                     <td>{m.microcolonies ? "Yes" : "No"}</td>
                     <td>{m.interpretation}</td>
                   </tr>
-                )))}
+                  ))])}
               </tbody>
             </table>
           </div>
@@ -172,7 +196,8 @@ export default function ExperimentPage() {
               onEdit={() => setEditing(a.id)}
               onTests={(supplementary_tests) => updateAntibiogram(a, { supplementary_tests }).catch((e) => setError(e.message))} />
           )}
-          {!qc && <PhenotypesPanel report={detectPhenotypes(a)} />}
+          {!qc && <PhenotypesPanel report={report} antibiogram={a}
+            onTests={(supplementary_tests) => updateAntibiogram(a, { supplementary_tests }).catch((e) => setError(e.message))} />}
         </section>
         );
       })}

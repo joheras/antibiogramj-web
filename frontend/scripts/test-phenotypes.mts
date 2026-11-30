@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import type { Antibiogram, Antibiotic, Breakpoint, Measurement, Plate } from "../src/api.ts";
 import { evaluate } from "../src/expertRules.ts";
-import { COMBINATIONS, detectPhenotypes, type Mechanism, type PhenotypeStatus } from "../src/phenotypes.ts";
+import { analyse, COMBINATIONS, detectPhenotypes, type Mechanism, type PhenotypeStatus } from "../src/phenotypes.ts";
 
 const catalog = JSON.parse(fs.readFileSync(new URL("../src/browser/catalog.json", import.meta.url), "utf8"));
 const eucast = catalog.standards.find((s: { name: string; version: string }) => s.name === "EUCAST" && s.version === "16.1");
@@ -183,6 +183,53 @@ check("MRSA: mecA recorded overrides a negative screen", sau([["Cefoxitin", 25]]
 check("MRSA: only S. aureus (chapter 7)", isolate("Staphylococcus spp.", "Staphylococcus", "epidermidis", [["Cefoxitin", 18]]), { MRSA: null });
 check("No phenotypes for non-Enterobacterales gram-negatives", isolate("Pseudomonas spp.", "Pseudomonas", "aeruginosa", [["Meropenem", 15]]),
   { Carbapenemase: null, ESBL: null });
+
+// ---- ESBL set manually (esbl_override): takes precedence over the disks and the recorded tests
+const POS = [["Cefotaxime", 15], ["Cefotaxime-clavulanic acid", 24], ["Ceftazidime", 17]] as [string, number][];
+check("ESBL manual: excluded overrides a positive CDT", ecoli(POS, { esbl_override: "excluded", esbl_override_reason: "K1 chromosomal" }),
+  { ESBL: ["negative", "set manually"] }, (r) => {
+    const p = r.phenotypes.find((x) => x.mechanism === "ESBL")!;
+    return [
+      ...(p.stage !== "manual" ? [`stage ${p.stage}`] : []),
+      ...(p.automatic?.status !== "positive" ? ["automatic result not kept"] : []),
+      ...(!p.evidence[0].includes("K1 chromosomal") ? ["reason not in the evidence"] : []),
+      ...(!p.notes.some((n) => n.includes("differs")) ? ["no disagreement note"] : []),
+    ];
+  });
+check("ESBL manual: confirmed overrides a recorded negative test", ecoli([["Cefotaxime", 25], ["Ceftazidime", 25]], { esbl: "negative", esbl_override: "confirmed" }),
+  { ESBL: ["positive", "set manually"] });
+check("ESBL manual: confirmed without any ESBL disk", ecoli([["Ampicillin", 6]], { esbl_override: "confirmed" }), { ESBL: "positive" },
+  (r) => (r.phenotypes.find((x) => x.mechanism === "ESBL")?.automatic ? ["unexpected automatic result"] : []));
+check("ESBL manual: not applied outside Enterobacterales", isolate("Pseudomonas spp.", "Pseudomonas", "aeruginosa", [["Ceftazidime", 10]], { esbl_override: "confirmed" }),
+  { ESBL: null });
+check("ESBL manual: does not change AmpC or carbapenemases", kpn([["Cefoxitin", 15], ["Cefotaxime", 10], ["Ceftazidime", 10], ["Meropenem", 30]], { esbl_override: "excluded" }),
+  { ESBL: "negative", AmpC: "screen-positive", Carbapenemase: "negative" });
+
+// ---- ESBL reporting policy (esbl_report) in the expert rules, fed by the phenotype (analyse)
+function reporting(title: string, a: Antibiogram, want: Record<string, string | undefined>, rule: boolean) {
+  cases++;
+  const { evaluation } = analyse(a, eucast);
+  const got = Object.fromEntries(a.plates.flatMap((p) => p.measurements).map((m) => [m.antibiotic.name, evaluation.reported.get(m.id)?.category ?? undefined]));
+  const problems = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} reported ${got[k] ?? "as tested"}, expected ${v ?? "as tested"}`);
+  if (evaluation.rules.some((r) => r.id === "ESBL reporting") !== rule) problems.push(`rule "ESBL reporting" ${rule ? "missing" : "unexpected"}`);
+  console.log(`${problems.length ? "FAIL" : "ok  "} ${title}`);
+  for (const r of evaluation.rules.filter((x) => x.id.startsWith("ESBL") || x.id.startsWith("ER Enterobacterales 6"))) console.log(`       [${r.kind}] ${r.id}: ${r.message}`);
+  for (const p of problems) console.log(`    !! ${p}`);
+  failures += problems.length ? 1 : 0;
+}
+const BETA = [["Cefotaxime", 15], ["Cefotaxime-clavulanic acid", 24], ["Ceftazidime", 25], ["Cefepime", 30], ["Ampicillin", 6],
+  ["Piperacillin-tazobactam", 25], ["Cefoxitin", 25], ["Temocillin", 20], ["Aztreonam", 30], ["Meropenem", 30]] as [string, number][];
+const EDITED = { Ceftazidime: "R", Cefepime: "R", Aztreonam: "R" };
+const SPARED = { "Piperacillin-tazobactam": undefined, Cefoxitin: undefined, Temocillin: undefined, Meropenem: undefined };
+reporting("ESBL reporting: as tested by default (EUCAST v3)", ecoli(BETA), { Ceftazidime: undefined, Cefepime: undefined, Aztreonam: undefined }, false);
+reporting("ESBL reporting: report resistant for a detected ESBL", ecoli(BETA, { esbl_report: "resistant" }), { ...EDITED, ...SPARED }, true);
+reporting("ESBL reporting: manual exclusion keeps the results as tested", ecoli(BETA, { esbl_report: "resistant", esbl_override: "excluded" }),
+  { Ceftazidime: undefined, Cefepime: undefined, Aztreonam: undefined }, true);
+reporting("ESBL reporting: manual confirmation edits without confirmation disks",
+  ecoli([["Cefotaxime", 25], ["Ceftazidime", 25], ["Cefepime", 30]], { esbl_report: "resistant", esbl_override: "confirmed", esbl_override_reason: "PCR CTX-M" }),
+  { Cefotaxime: "R", Ceftazidime: "R", Cefepime: "R" }, true);
+reporting("ESBL reporting: screening positive only is not edited", ecoli([["Cefotaxime", 15], ["Ceftazidime", 25]], { esbl_report: "resistant" }),
+  { Ceftazidime: undefined }, true);
 
 // ---- Combination disks do not disturb the expert rules
 cases++;

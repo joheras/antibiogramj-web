@@ -222,7 +222,12 @@ SUPPLEMENTARY_TESTS: dict[str, set[str]] = {
     "esbl_ddst": {"positive", "negative", "indeterminate"},
     "ampc_confirmation": {"positive", "negative"},
     "carbapenemase_synergy_mm": {str(mm) for mm in range(2, 11)},
+    # manual ESBL decision and the reporting of ESBL producers
+    "esbl_override": {"confirmed", "excluded"},
+    "esbl_report": {"resistant"},
 }
+# Free-text entries of the supplementary tests and their maximum length (same as FREE_TEXT_TESTS in expertRules.ts).
+FREE_TEXT_TESTS: dict[str, int] = {"esbl_override_reason": 300}
 
 
 class AntibiogramOut(ORM):
@@ -265,6 +270,10 @@ class AntibiogramUpdate(BaseModel):
     @classmethod
     def _known_tests(cls, value: dict[str, str]) -> dict[str, str]:
         for key, result in value.items():
+            if key in FREE_TEXT_TESTS:
+                if len(result) > FREE_TEXT_TESTS[key]:
+                    raise ValueError(f"{key} is longer than {FREE_TEXT_TESTS[key]} characters")
+                continue
             if result not in SUPPLEMENTARY_TESTS.get(key, set()):
                 raise ValueError(f"Unknown supplementary test result: {key}={result}")
         return value
