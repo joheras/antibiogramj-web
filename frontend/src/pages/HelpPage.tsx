@@ -455,8 +455,9 @@ export default function HelpPage() {
           {MODE === "browser" && (
             <section id="drive" className="card">
               <h2>Google Drive and phone</h2>
-              <p>Connecting your Google Drive is optional. It lets you keep copies of your experiments, open them on
-                another computer, and take photos with your phone to analyse them later on the computer.</p>
+              <p>Connecting your Google Drive is optional. It lets you keep copies of your experiments, work on the same
+                experiments on several computers, share an experiment with a colleague, and take photos with your phone to
+                analyse them later on the computer.</p>
               <h3>Backups in Google Drive</h3>
               <ul>
                 <li>On the Experiments page click <b>Connect Google Drive</b> and choose your account. AntibiogramJ asks
@@ -473,6 +474,34 @@ export default function HelpPage() {
                 <li>If the same experiment is saved from two computers, the second one does not overwrite the first: its
                   version is stored as a separate <i>conflict copy</i> so that you can choose which one to keep.</li>
               </ul>
+              <h3>The same experiments on several computers</h3>
+              <ul>
+                <li>Tick <b>Keep all experiments in sync with Google Drive</b> on each computer (connected to the same
+                  Google account). Each experiment is kept in a file in <i>AntibiogramJ/Sync</i>: new experiments, new
+                  plates, changes and deletions on one computer appear on the others.</li>
+                <li>The app syncs when you connect, a few seconds after you save a plate and every couple of minutes; click
+                  <b>Sync now</b> before you leave a computer or to see the latest changes straight away. Reopen an
+                  experiment page to see changes that arrived while it was open.</li>
+                <li>If the same experiment was changed on two computers before they synced, both versions are kept: the
+                  one in Drive keeps the name and yours is added as <i>"… (conflict copy, computer, date)"</i>. Delete the
+                  one you do not need. An experiment deleted on one computer but changed on another comes back.</li>
+                <li>The Google session lasts about an hour; after that click <b>Reconnect</b>. Changes made meanwhile are
+                  sent then.</li>
+              </ul>
+              <h3>Share an experiment with a colleague</h3>
+              <ol>
+                <li>Open the experiment, click <b>Share…</b>, type your colleague's Google account e-mail and choose
+                  <b>Can view</b> or <b>Can edit</b>. Google sends them an e-mail with a link (untick it to share quietly).
+                  The list below shows who has access; <b>Remove</b> takes it away.</li>
+                <li>Your colleague opens the link (or AntibiogramJ → <b>Open shared experiment…</b>), connects their
+                  Google Drive and chooses the experiment in Google's window. This gives AntibiogramJ access to that file
+                  only. The experiment is added to their browser and kept up to date.</li>
+                <li>With <b>Can edit</b>, the plates your colleague adds reach you when you both sync. With <b>Can
+                  view</b>, their changes stay in a <i>"my copy"</i> experiment of theirs. If they remove it, it disappears
+                  only from their browser; if you delete it, they keep their copy.</li>
+                <li>Share only sample codes, never patient-identifying data, and follow your institution's rules on
+                  sharing data.</li>
+              </ol>
               <h3>Take photos with the phone, analyse them on the computer</h3>
               <ol>
                 <li>On the phone, open this same address, tap <b>Capture</b> and connect the same Google account.</li>
@@ -486,8 +515,8 @@ export default function HelpPage() {
               </ol>
               <p>Without Google Drive, copy the photos to the computer (cable, AirDrop, USB stick…) and use <b>Inbox →
                 Photos on this computer → Add photos</b> to queue several photos and analyse them one by one.</p>
-              <p className="warn">Privacy: your data goes only to your own Google Drive; neither the developers nor
-                anyone else receives it. Do not type patient names or other identifying data: use your laboratory's
+              <p className="warn">Privacy: your data goes only to your own Google Drive (and to the people you share an
+                experiment with); neither the developers nor anyone else receives it. Do not type patient names or other identifying data: use your laboratory's
                 sample codes, and follow your institution's rules about storing images in cloud services.
                 Read the <a href="privacy.html" target="_blank" rel="noreferrer">privacy policy</a>. You can remove
                 AntibiogramJ's access at any time with <b>Disconnect</b> or in your Google account settings.</p>

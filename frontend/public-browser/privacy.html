@@ -43,12 +43,14 @@
         text recognition run in your browser). They are not sent to any AntibiogramJ server: there is none.</li>
       <li><b>Local storage.</b> Experiments, plate images, results, the organism data you type and the disk codes
         the app learns are stored in your browser's storage (IndexedDB) on your device. A few settings are kept in
-        the browser's local storage: whether Google Drive was connected, the auto-save option, the identifiers of
-        the files the app created in your Drive, and the last organism typed in Capture. You can delete all of it
+        the browser's local storage: whether Google Drive was connected, the auto-save and sync options, the
+        identifiers of the files the app created or opened in your Drive (with a fingerprint of each synced
+        experiment's content, to detect changes), and the last organism typed in Capture. You can delete all of it
         from the app or by clearing this site's data in your browser.</li>
       <li><b>No tracking.</b> The app does not use cookies, analytics, advertising, fingerprinting or any other
         tracking, and it does not load scripts, fonts or other resources from third parties, except Google's
-        sign-in library when you choose to connect Google Drive.</li>
+        sign-in library when you choose to connect Google Drive and Google's file chooser (Google Picker, from
+        <code>apis.google.com</code>) when you choose to open an experiment shared with you.</li>
       <li><b>Backups.</b> The files created with <i>Back up</i> or <i>Export to Excel</i> are saved where you
         choose. They contain your experiments and images; keep them safe.</li>
     </ul>
@@ -64,30 +66,39 @@
     <p>Google Drive is used only if you click <b>Connect Google Drive</b>. Then the app loads Google's sign-in
       library from <code>accounts.google.com</code> and asks Google for access with the permission
       <code>https://www.googleapis.com/auth/drive.file</code> only. With it, AntibiogramJ can see, create and
-      change only the files that it has created itself in your Drive; it cannot read, change or delete your other
-      files.</p>
+      change only the files that it has created itself in your Drive and the files you choose yourself in Google's
+      file chooser (to open an experiment shared with you); it cannot read, change or delete your other files.</p>
     <ul>
       <li><b>Google user data accessed:</b> the files AntibiogramJ creates in the folder <i>AntibiogramJ</i> of
-        your Drive, and the name and e-mail address of the Google account (obtained from the Drive API), used only
-        to show which account is connected.</li>
+        your Drive, the experiment files shared with you that you open with the file chooser, the list of people
+        with access to the experiments you share (to show it to you), and the name and e-mail address of the Google
+        account (obtained from the Drive API), used only to show which account is connected.</li>
       <li><b>What is stored in your Drive:</b> the backups you save (experiments, plate images, results and learned
-        disk codes) and the photos you send from your phone in Capture mode, with the organism, strain, sample and
-        notes you type and the name of the device that sent them. Everything stays in your own Google Drive.</li>
-      <li><b>How it is used:</b> only to provide the features you use: saving and loading backups, and moving
-        photos from your phone to your computer. Your browser talks to Google directly; the developer and other
-        third parties never receive the data.</li>
+        disk codes), a copy of each experiment you keep in sync or share (folder <i>AntibiogramJ/Sync</i>; an
+        experiment deleted while synced leaves a small file with its name and the date and device of the deletion),
+        and the photos you send from your phone in Capture mode, with the organism, strain, sample and notes you type
+        and the name of the device that sent them. Everything stays in your own Google Drive.</li>
+      <li><b>Sharing experiments:</b> only when you click <b>Share</b> on an experiment, Google gives the Google
+        account you type access to that experiment's file (to view or to edit) and, if you leave it ticked, e-mails
+        that person with your message and a link. That person can then see the experiment's images, results and the
+        data you typed. With edit access, their changes are saved in your file. You can remove their access at any
+        time in the app or in Google Drive; copies they have already opened stay in their browser.</li>
+      <li><b>How it is used:</b> only to provide the features you use: saving and loading backups, keeping your
+        experiments in sync between your computers, sharing the experiments you choose with the people you choose,
+        and moving photos from your phone to your computer. Your browser talks to Google directly; the developer and
+        other third parties never receive the data.</li>
       <li><b>Storage and retention:</b> the account name and e-mail address and the access token given by Google
         are kept in memory only while the page is open (the token expires after about one hour); they are not
         stored on your device or sent anywhere else. No passwords or refresh tokens are stored. The files in your
         Drive stay there until you delete them.</li>
-      <li><b>Sharing:</b> the data is never sold or shared with third parties, and it is not used for advertising,
+      <li><b>No other sharing:</b> apart from the experiments you share yourself, the data is never sold or shared with third parties, and it is not used for advertising,
         profiling or to train AI or machine-learning models. AntibiogramJ's use and transfer to any other app of
         information received from Google APIs will adhere to the
         <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data
         Policy</a>, including the Limited Use requirements.</li>
       <li><b>Removing access:</b> click <b>Disconnect</b> in the app, or remove AntibiogramJ at
         <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. To delete the data,
-        delete the <i>AntibiogramJ</i> folder in your Drive.</li>
+        delete the <i>AntibiogramJ</i> folder in your Drive (this also ends the sharing of your experiments).</li>
     </ul>
 
     <h2>Patient data and your responsibilities</h2>

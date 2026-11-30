@@ -738,8 +738,10 @@ export const localApi: Api = {
 /**
  * Adds the experiments of a backup to the current data (never overwrites). ``kept`` are the uids of the
  * experiments added with their own identity (not as copies of an experiment already in this browser).
+ * With ``replace`` (Drive sync), the experiment with that local id is replaced by the one of a backup of one
+ * experiment, keeping its id.
  */
-export async function importBackupFile(file: Blob): Promise<{ count: number; kept: string[] }> {
+export async function importBackupFile(file: Blob, replace?: number): Promise<{ count: number; kept: string[] }> {
   let backup: Backup;
   try {
     backup = JSON.parse(await file.text());
@@ -788,7 +790,8 @@ export async function importBackupFile(file: Blob): Promise<{ count: number; kep
 
   const existingTemplates = await db.getAll<TemplateRec>("templates");
   const kept: string[] = [];
-  const uids = new Set((await db.getAll<ExperimentRec>("experiments")).map((e) => e.uid));
+  const uids = new Set((await db.getAll<ExperimentRec>("experiments")).filter((e) => e.id !== replace).map((e) => e.uid));
+  if (replace !== undefined && backup.experiments.length !== 1) throw invalid("The file is not the backup of one experiment");
   const counts = new Map<number, number>();
   for (const t of existingTemplates) counts.set(t.antibiotic_id, (counts.get(t.antibiotic_id) ?? 0) + 1);
 
@@ -802,12 +805,18 @@ export async function importBackupFile(file: Blob): Promise<{ count: number; kep
       await db.put(tx, "blobs", blob, newBlobKey);
       return newBlobKey;
     };
+    if (replace !== undefined) {
+      for (const a of await db.txGetAll<AntibiogramRec>(tx, "antibiograms", "experiment_id", replace)) {
+        await deletePlates(tx, await db.txGetAll<PlateRec>(tx, "plates", "antibiogram_id", a.id));
+        await db.del(tx, "antibiograms", a.id);
+      }
+    }
     // An experiment already in this browser is added as a copy, with an identity of its own.
     for (const { id, ...e } of backup.experiments) {
       const uid = e.uid && !uids.has(e.uid) ? e.uid : newKey();
       if (uid === e.uid) kept.push(uid);
       uids.add(uid);
-      expIds.set(id, await db.put(tx, "experiments", { ...e, uid }));
+      expIds.set(id, await db.put(tx, "experiments", replace !== undefined ? { ...e, uid, id: replace } : { ...e, uid }));
     }
     for (const { id, ...a } of backup.antibiograms) {
       const experimentId = expIds.get(a.experiment_id);
@@ -835,12 +844,7 @@ export async function importBackupFile(file: Blob): Promise<{ count: number; kep
 export async function backupBlob(experimentIds?: number[]): Promise<Blob> {
   const only = experimentIds && new Set(experimentIds);
   // Give an identity to experiments created before uids existed, so that copies made from this file are related.
-  const missing = (await db.getAll<ExperimentRec>("experiments")).filter((e) => !e.uid);
-  if (missing.length) {
-    await db.write(["experiments"], async (tx) => {
-      for (const e of missing) await db.put(tx, "experiments", { ...e, uid: newKey() });
-    });
-  }
+  await ensureUids();
   const [allExperiments, allAntibiograms, allPlates, allTemplates] = await Promise.all([
     db.getAll<ExperimentRec>("experiments"), db.getAll<AntibiogramRec>("antibiograms"),
     db.getAll<PlateRec>("plates"), db.getAll<TemplateRec>("templates")]);
@@ -860,6 +864,35 @@ export async function backupBlob(experimentIds?: number[]): Promise<Blob> {
   const backup: Backup = { format: "antibiogramj-backup", version: 1, exported_at: now(), experiments, antibiograms, plates, templates, blobs,
     custom_antibiotics: custom };
   return new Blob([JSON.stringify(backup)], { type: "application/json" });
+}
+
+async function ensureUids() {
+  const missing = (await db.getAll<ExperimentRec>("experiments")).filter((e) => !e.uid);
+  if (missing.length) {
+    await db.write(["experiments"], async (tx) => {
+      for (const e of missing) await db.put(tx, "experiments", { ...e, uid: newKey() });
+    });
+  }
+}
+
+/** Every experiment with its records (for the content hashes of the Drive sync, see sync.ts). */
+export async function experimentRecords(): Promise<{ experiment: ExperimentRec & { uid: string }; antibiograms: AntibiogramRec[]; plates: PlateRec[] }[]> {
+  await ensureUids();
+  const [experiments, antibiograms, plates] = await Promise.all([
+    db.getAll<ExperimentRec>("experiments"), db.getAll<AntibiogramRec>("antibiograms"), db.getAll<PlateRec>("plates")]);
+  return experiments.map((e) => ({
+    experiment: e as ExperimentRec & { uid: string },
+    antibiograms: antibiograms.filter((a) => a.experiment_id === e.id), plates: plates.filter((p) => p.experiment_id === e.id),
+  }));
+}
+
+/** Makes an experiment a different one (new uid, and name): the Drive sync keeps conflicting versions this way. */
+export async function renewExperimentUid(id: number, name: string): Promise<void> {
+  await db.write(["experiments"], async (tx) => {
+    const e = await db.txGet<ExperimentRec>(tx, "experiments", id);
+    if (!e) throw notFound();
+    await db.put(tx, "experiments", { ...e, uid: newKey(), name: name.slice(0, 100) });
+  });
 }
 
 /** The stable identity of an experiment (assigned now to experiments created before it existed). */

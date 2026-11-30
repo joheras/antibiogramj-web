@@ -1,6 +1,8 @@
-// Google Drive features of the in-browser version: backups of experiments, auto-save, the phone capture
-// outbox and the computer inbox, plus the local (no cloud) import queue. Data only goes to the user's own
-// Google Drive, in the folder "AntibiogramJ"; the app can only see the files it created there (scope drive.file).
+// Google Drive features of the in-browser version: backups of experiments, auto-save, sync of experiments
+// between computers, sharing experiments with other people, the phone capture outbox and the computer inbox, plus
+// the local (no cloud) import queue. Data only goes to the user's own Google Drive, in the folder "AntibiogramJ"
+// (and to the people the user shares an experiment with); the app can only see the files it created there and the
+// files the user opens with the Google Picker (scope drive.file).
 
 import { useSyncExternalStore } from "react";
 import { ApiError, type BacteriaIn } from "../api";
@@ -10,12 +12,17 @@ import * as q from "./captureDb";
 import type { LocalItem, Organism, OutboxItem } from "./captureDb";
 import {
   DriveClient, DriveError, ensureFolders, listBackups, listInbox, markProcessed, saveExperiment, saveFullBackup,
-  uploadCapture, type DriveFile, type Folders, type InboxItem, type SyncRecord,
+  uploadCapture, type DriveFile, type Folders, type InboxItem, type Permission, type ShareRole, type SyncRecord,
 } from "./drive";
 import * as auth from "./googleAuth";
-import { backupBlob, experimentUid, experimentUids, importBackupFile } from "./localApi";
+import localApi, { backupBlob, experimentRecords, experimentUid, experimentUids, importBackupFile, renewExperimentUid } from "./localApi";
+import { pickerConfigured, pickSharedFiles } from "./picker";
+import {
+  backupHash, experimentHash, summary, syncExperiments, syncInfo, type ExperimentRecords, type LocalStore, type SyncResult,
+  type SyncState,
+} from "./sync";
 
-export { DriveError, type DriveFile, type InboxItem };
+export { DriveError, pickerConfigured, type DriveFile, type InboxItem, type Permission, type ShareRole };
 export const driveConfigured = !!auth.CLIENT_ID;
 
 const client = new DriveClient({ getToken: auth.getToken, onAuthError: auth.expire });
@@ -54,8 +61,11 @@ export interface SyncStatus {
   dirty: number;
   busy: string | null;
   message: { kind: "ok" | "error" | "warn"; text: string } | null;
+  /** Increases when a sync changed the experiments of this browser (pages reload their lists). */
+  revision: number;
+  lastSync: Date | null;
 }
-let status: SyncStatus = { dirty: load<number[]>(K_DIRTY, []).length, busy: null, message: null };
+let status: SyncStatus = { dirty: load<number[]>(K_DIRTY, []).length, busy: null, message: null, revision: 0, lastSync: null };
 const statusListeners = new Set<() => void>();
 function setStatus(patch: Partial<SyncStatus>) {
   status = { ...status, ...patch };
@@ -77,8 +87,13 @@ export function describe(e: unknown): string {
 
 // ------------------------------------------------------------ connection
 let foldersPromise: Promise<Folders> | null = null;
+/** The id of the connected account's AntibiogramJ folder ("" until it is known). */
+let accountKey = "";
 function folders(): Promise<Folders> {
-  foldersPromise ??= ensureFolders(client).catch((e) => { foldersPromise = null; throw e; });
+  foldersPromise ??= ensureFolders(client).then((f) => {
+    if (f.root !== accountKey) { accountKey = f.root; setStatus({}); }
+    return f;
+  }).catch((e) => { foldersPromise = null; throw e; });
   return foldersPromise;
 }
 
@@ -97,16 +112,23 @@ async function withFolders<T>(fn: (f: Folders) => Promise<T>): Promise<T> {
 export async function connect(): Promise<void> {
   await auth.connect(async () => (await client.about()).email);
   foldersPromise = null;
+  accountKey = "";
+  setStatus({ lastSync: null }); // sync right away
+  await folders().catch(() => undefined); // identifies the account's sync settings
   void flushAll();
 }
 
-export const disconnect = () => auth.disconnect();
+export function disconnect() {
+  accountKey = "";
+  return auth.disconnect();
+}
 
 const connected = () => auth.authState().status === "connected";
 
 async function flushAll() {
   await processOutbox();
   if (autosaveEnabled()) await flushDirty();
+  if (syncWanted() && Date.now() - (status.lastSync?.getTime() ?? 0) > SYNC_EVERY) void syncNow().catch(() => undefined);
 }
 
 // ------------------------------------------------------------ backups
@@ -204,10 +226,207 @@ export function flushDirty(): Promise<void> {
 }
 
 onPlateSaved((experimentId) => {
-  if (!driveConfigured || !autosaveEnabled()) return;
+  if (!driveConfigured) return;
+  if (syncWanted()) scheduleSync();
+  if (!autosaveEnabled()) return;
   markDirty(experimentId);
   void flushDirty();
 });
+
+// ------------------------------------------------------------ sync between computers
+// Settings and state are per Google account (another account in the same browser has its own files), stored
+// under the id of the account's AntibiogramJ folder (not the e-mail address, which is never stored).
+const account = () => { const a = auth.authState(); return a.status === "connected" || a.status === "expired" ? accountKey : ""; };
+const kSyncAll = (key: string) => `aj.drive.syncAll.${key}`;
+const kSyncState = (key: string) => `aj.drive.syncState.${key}`;
+const kIgnored = (key: string) => `aj.drive.syncIgnored.${key}`;
+/** Automatic syncs while connected (besides after saving a plate and on "Sync now"). */
+const SYNC_EVERY = 2 * 60_000;
+
+export const syncAllEnabled = () => !!account() && load<boolean>(kSyncAll(account()), false);
+const syncState = () => (account() ? load<SyncState>(kSyncState(account()), {}) : {});
+/** Experiments shared by or with this user stay in sync even when "sync all" is off. */
+export const linkedCount = () => Object.values(syncState()).filter((s) => s.keep).length;
+const syncWanted = () => connected() && (syncAllEnabled() || linkedCount() > 0);
+
+/** The key of the connected account's sync settings (finds the AntibiogramJ folder if needed). */
+async function accountId(): Promise<string> {
+  if (!account()) await withFolders(async () => undefined);
+  if (!account()) throw new DriveError("auth", "Connect to Google Drive first.");
+  return account();
+}
+
+export async function setSyncAll(on: boolean) {
+  const key = await accountId();
+  save(kSyncAll(key), on);
+  if (!on) {
+    // Forget the experiments synced only because of "sync all" (shared ones stay linked).
+    save(kSyncState(key), Object.fromEntries(Object.entries(syncState()).filter(([, s]) => s.keep)));
+  }
+  setStatus({});
+  if (on) void syncNow().catch(() => undefined);
+}
+
+/** The hash of an experiment as stored in this browser. */
+async function storedHash(blob: Blob): Promise<string> {
+  const uid = (JSON.parse(await blob.text()) as { experiments: { uid?: string }[] }).experiments[0]?.uid;
+  const r = (await experimentRecords()).find((x) => x.experiment.uid === uid);
+  return r ? experimentHash(r as unknown as ExperimentRecords) : "";
+}
+
+/** The experiments of this browser seen by sync.ts. */
+const store: LocalStore = {
+  list: async () => Promise.all((await experimentRecords()).map(async (r) => ({
+    id: r.experiment.id, uid: r.experiment.uid, name: r.experiment.name, hash: await experimentHash(r as unknown as ExperimentRecords),
+  }))),
+  async export(id) {
+    const blob = await backupBlob([id]);
+    return { blob, hash: await backupHash(JSON.parse(await blob.text())) };
+  },
+  async add(blob) {
+    await importBackupFile(blob);
+    return storedHash(blob);
+  },
+  async replace(id, blob) {
+    await importBackupFile(blob, id);
+    return storedHash(blob);
+  },
+  remove: (id) => localApi.deleteExperiment(id),
+  detach: (id, name) => renewExperimentUid(id, name),
+};
+
+let syncTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleSync() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => void syncNow().catch(() => undefined), 3000);
+}
+
+let syncChain: Promise<unknown> = Promise.resolve();
+/** One sync at a time in this tab, and (where the browser supports it) in all the tabs of this site. */
+function queued<T>(fn: () => Promise<T>): Promise<T> {
+  const locked = () => (navigator.locks ? navigator.locks.request("antibiogramj-drive-sync", fn) as Promise<T> : fn());
+  const p = syncChain.then(locked, locked);
+  syncChain = p.catch(() => undefined);
+  return p;
+}
+
+const LOCAL_CHANGES = new Set(["downloaded", "updated", "deleted", "conflict", "detached"]);
+
+/**
+ * Syncs the experiments with Google Drive (all of them, or only ``only``, which stays linked from then on) and
+ * reports the result in the Drive status banner. Rejects when Drive cannot be reached (nothing is lost: the next
+ * sync retries).
+ */
+export function syncNow(only?: string): Promise<SyncResult> {
+  return queued(async () => {
+    const key = await accountId();
+    const state = load<SyncState>(kSyncState(key), {});
+    const ignored = new Set(load<string[]>(kIgnored(key), []));
+    setStatus({ busy: "Syncing experiments with Google Drive…" });
+    try {
+      const folder = await withFolders((f) => client.folder("Sync", f.root));
+      const r = await syncExperiments(client, folder, store, state, { device: deviceName(), all: syncAllEnabled(), only, ignored });
+      const changed = r.events.some((e) => LOCAL_CHANGES.has(e.kind));
+      const conflicts = r.events.filter((e) => e.kind === "conflict");
+      const detached = r.events.filter((e) => e.kind === "detached");
+      const notes = [
+        ...conflicts.map((e) => `"${e.name}" was changed both here and elsewhere: the version in Google Drive is kept as "${e.name}" and yours as "${e.copy}". Delete the one you do not want.`),
+        ...detached.map((e) => `"${e.name}" was deleted by the person who shared it; your copy stays here as your own experiment.`),
+        ...r.errors.map((e) => `"${e.name}" could not be synced: ${e.message}`),
+      ];
+      setStatus({
+        revision: status.revision + (changed ? 1 : 0), lastSync: new Date(),
+        message: notes.length ? { kind: r.errors.length ? "error" : "warn", text: notes.join(" ") }
+          : r.events.length ? { kind: "ok", text: `Synced with Google Drive at ${new Date().toLocaleTimeString()}: ${summary(r)}.` }
+            : status.message,
+      });
+      return r;
+    } catch (e) {
+      setStatus({ message: { kind: "error", text: `Sync with Google Drive failed: ${describe(e)}` }, lastSync: new Date() });
+      throw e;
+    } finally {
+      save(kSyncState(key), state);
+      save(kIgnored(key), [...ignored]);
+      setStatus({ busy: null });
+    }
+  });
+}
+
+// ------------------------------------------------------------ sharing
+/** A link that opens AntibiogramJ and offers to open the shared experiment (with the Picker). */
+export const shareLink = (fileId: string) => `${location.origin}${location.pathname}#/?open=${encodeURIComponent(fileId)}`;
+
+/** The Drive file of an experiment that is synced, or null. */
+async function syncedFile(id: number): Promise<{ uid: string; fileId: string } | null> {
+  const { uid } = await experimentUid(id);
+  const s = syncState()[uid];
+  return s ? { uid, fileId: s.fileId } : null;
+}
+
+export interface Sharing { fileId: string; link: string; permissions: Permission[]; ownedByMe: boolean; canShare: boolean }
+
+/** Who can open the experiment's Drive file (null when it was never shared or synced). */
+export async function sharing(id: number): Promise<Sharing | null> {
+  const s = await syncedFile(id);
+  if (!s) return null;
+  try {
+    const f = await client.get(s.fileId);
+    const canShare = f.capabilities?.canShare !== false;
+    const permissions = canShare ? await client.permissions(s.fileId) : [];
+    return { fileId: s.fileId, link: shareLink(s.fileId), permissions, ownedByMe: f.ownedByMe !== false, canShare };
+  } catch (e) {
+    if (e instanceof DriveError && e.kind === "notFound") return null;
+    throw e;
+  }
+}
+
+/**
+ * Shares an experiment with a Google account: syncs it to its file in AntibiogramJ/Sync (it stays in sync from
+ * now on, so the other person sees later changes) and gives that person access; Google e-mails them.
+ */
+export async function shareExperiment(id: number, email: string, role: ShareRole, message: string, notify: boolean): Promise<Sharing> {
+  const { uid } = await experimentUid(id);
+  const r = await syncNow(uid);
+  if (r.errors.length) throw new Error(r.errors[0].message);
+  if (r.events.some((e) => e.kind === "conflict")) {
+    throw new Error("This experiment had also been changed elsewhere; both versions are now in your experiment list. Check them and share again.");
+  }
+  const fileId = syncState()[uid]?.fileId;
+  if (!fileId) throw new Error("The experiment could not be saved to Google Drive.");
+  const text = [message.trim(), `Open it in AntibiogramJ (${location.origin}${location.pathname}) with "Open shared experiment", or with this link: ${shareLink(fileId)}`]
+    .filter(Boolean).join("\n\n");
+  await client.share(fileId, email.trim(), role, text, notify);
+  return (await sharing(id))!;
+}
+
+export const stopSharing = (fileId: string, permissionId: string) => client.unshare(fileId, permissionId);
+
+/**
+ * Opens experiments shared with the user: Google's Picker grants access to the chosen files, which are added
+ * to this browser and kept in sync. Other AntibiogramJ backup files are added as copies. Returns their names.
+ */
+export async function openShared(fileIds: string[] = []): Promise<string[]> {
+  const picked = await pickSharedFiles(await auth.getToken(), fileIds);
+  const names: string[] = [];
+  for (const p of picked) {
+    const f = await client.get(p.id);
+    const info = syncInfo(f);
+    if (info) {
+      if (info.deleted) throw new Error(`"${info.name}" was deleted by the person who shared it.`);
+      const key = await accountId();
+      save(kIgnored(key), load<string[]>(kIgnored(key), []).filter((x) => x !== f.id));
+      const r = await syncNow(info.uid);
+      if (r.errors.length) throw new Error(r.errors[0].message);
+      names.push(info.name);
+    } else {
+      const preview = await previewDriveBackup(f);
+      await importDriveBackup(preview);
+      setStatus({ revision: status.revision + 1 });
+      names.push(...preview.experiments.map((e) => e.name));
+    }
+  }
+  return names;
+}
 
 // ------------------------------------------------------------ images
 async function decode(file: Blob): Promise<ImageBitmap> {

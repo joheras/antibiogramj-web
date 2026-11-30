@@ -6,7 +6,7 @@
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
-const FILE_FIELDS = "id,name,mimeType,size,createdTime,modifiedTime,version,parents,appProperties,webViewLink";
+const FILE_FIELDS = "id,name,mimeType,size,createdTime,modifiedTime,version,parents,appProperties,webViewLink,ownedByMe,capabilities(canEdit,canShare)";
 
 export type DriveErrorKind = "auth" | "offline" | "quota" | "rateLimit" | "notFound" | "permission" | "other";
 
@@ -23,6 +23,14 @@ export class DriveError extends Error {
 export interface DriveFile {
   id: string; name: string; mimeType: string; size?: string; createdTime?: string; modifiedTime?: string;
   version?: string; parents?: string[]; appProperties?: Record<string, string>; webViewLink?: string;
+  /** False for files that someone else shared with this account (and the user opened with the Picker). */
+  ownedByMe?: boolean; capabilities?: { canEdit?: boolean; canShare?: boolean };
+}
+
+export type ShareRole = "reader" | "writer";
+
+export interface Permission {
+  id: string; type: string; role: string; emailAddress?: string; displayName?: string;
 }
 
 export interface DriveClientOptions {
@@ -138,6 +146,26 @@ export class DriveClient {
     });
   }
 
+  /** Gives a Google account access to a file; Google e-mails the person (with ``message``) when ``notify``. */
+  share(id: string, email: string, role: ShareRole, message = "", notify = true): Promise<Permission> {
+    const params = new URLSearchParams({ sendNotificationEmail: String(notify), fields: "id,type,role,emailAddress,displayName" });
+    if (notify && message) params.set("emailMessage", message);
+    return this.json(`${API}/files/${encodeURIComponent(id)}/permissions?${params}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "user", role, emailAddress: email }),
+    });
+  }
+
+  async permissions(id: string): Promise<Permission[]> {
+    const r = await this.json<{ permissions: Permission[] }>(
+      `${API}/files/${encodeURIComponent(id)}/permissions?fields=permissions(id,type,role,emailAddress,displayName)`);
+    return r.permissions;
+  }
+
+  async unshare(id: string, permissionId: string): Promise<void> {
+    await this.request(`${API}/files/${encodeURIComponent(id)}/permissions/${encodeURIComponent(permissionId)}`, { method: "DELETE" });
+  }
+
   /** The folder ``name`` inside ``parent`` created by this app (the oldest one if there are several), or a new one. */
   async folder(name: string, parent: string, appProperties?: Record<string, string>): Promise<string> {
     const found = await this.list(`name = ${quote(name)} and mimeType = '${FOLDER_MIME}' and ${quote(parent)} in parents and trashed = false`, "createdTime");
@@ -169,6 +197,8 @@ async function errorOf(res: Response): Promise<DriveError> {
     return new DriveError("rateLimit", "Google Drive is receiving too many requests. Wait a minute and try again.", s);
   if (reason === "dailyLimitExceeded")
     return new DriveError("rateLimit", "The daily Google Drive quota of AntibiogramJ is used up. Try again tomorrow.", s);
+  if (reason === "invalidSharingRequest")
+    return new DriveError("other", `Google Drive cannot share with this address: ${message}`, s);
   if (s === 404) return new DriveError("notFound", "The file is no longer in Google Drive (it may have been deleted or moved).", s);
   if (s === 403) return new DriveError("permission", `Google Drive refused the request: ${message}`, s);
   return new DriveError("other", `Google Drive error ${s}: ${message}`, s);
