@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from . import qc
 
@@ -56,18 +56,72 @@ class AntibioticOut(ORM):
     drug_class: str
     disk_content: str
     code: str
+    custom: bool = False  # defined by the user, with breakpoints of the user
 
 
 class BreakpointOut(ORM):
     id: int
-    standard_id: int
-    family_id: int
+    standard_id: int | None  # None: breakpoint of a custom antibiotic (applied with the experiment's standard)
+    family_id: int | None    # None: custom breakpoint for all bacteria families
     antibiotic_id: int
     case: str
     available: bool
     susceptible: float | None
     resistant: float | None
     comments: str
+    custom: bool = False
+
+
+# --------------------------------------------------------- custom antibiotics
+class CustomBreakpointIn(BaseModel):
+    family_id: int | None = None  # None: all bacteria families
+    susceptible: float | None = Field(default=None, gt=0, le=100)
+    resistant: float | None = Field(default=None, gt=0, le=100)
+    comments: str = Field(default="", max_length=1000)
+
+    @model_validator(mode="after")
+    def _limits(self):
+        if (self.susceptible is None) != (self.resistant is None):
+            raise ValueError("Give both the S and the R breakpoints, or neither")
+        if self.susceptible is not None and self.susceptible < self.resistant:
+            raise ValueError("The S breakpoint cannot be smaller than the R breakpoint")
+        return self
+
+
+class CustomAntibioticIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    code: str = Field(default="", max_length=50)
+    disk_content: str = Field(default="", max_length=50)
+    drug_class: str = Field(default="", max_length=200)
+    breakpoints: list[CustomBreakpointIn] = Field(default_factory=list, max_length=100)
+
+    @field_validator("name", "code", "disk_content", "drug_class")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        return " ".join(value.split())
+
+    @model_validator(mode="after")
+    def _one_per_family(self):
+        if not self.name:
+            raise ValueError("The name is required")
+        families = [b.family_id for b in self.breakpoints]
+        if len(set(families)) != len(families):
+            raise ValueError("Only one breakpoint per bacteria family (and one for all families)")
+        return self
+
+
+class CustomAntibioticOut(AntibioticOut):
+    breakpoints: list[BreakpointOut]
+    measurements: int = 0  # how many measurements use it (it cannot be deleted while used)
+
+
+class CustomImportIn(BaseModel):
+    antibiotics: list[CustomAntibioticIn] = Field(min_length=1, max_length=500)
+
+
+class CustomImportOut(BaseModel):
+    created: int
+    updated: int
 
 
 # --------------------------------------------------------------- experiments
@@ -133,9 +187,16 @@ class MeasurementOut(ORM):
     category: str
     microcolonies: bool
     interpretation: str
+    blank_disk: bool = False
     original_standard_id: int | None = None
     original_category: str | None = None
     original_overridden: bool | None = None
+
+
+    @field_validator("blank_disk", mode="before")
+    @classmethod
+    def _none_is_false(cls, value):  # rows created before the column existed
+        return bool(value)
 
 
 class PlateOut(ORM):
@@ -312,6 +373,7 @@ class MeasurementIn(BaseModel):
     category: str | None = None  # manual override; computed when omitted
     microcolonies: bool = False
     interpretation: str = Field(default="", max_length=1000)
+    blank_disk: bool = False  # blank disk impregnated by the lab (not learned as a template)
 
 
 class PlateIn(BaseModel):

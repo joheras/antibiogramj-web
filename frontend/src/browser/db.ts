@@ -1,22 +1,26 @@
 // Minimal promise wrapper around IndexedDB for the in-browser version.
 
-export type StoreName = "experiments" | "antibiograms" | "plates" | "blobs" | "templates";
+export type StoreName = "experiments" | "antibiograms" | "plates" | "blobs" | "templates" | "custom_antibiotics";
 
 const DB_NAME = "antibiogramj";
-const VERSION = 1;
+// 2: custom antibiotics (ids chosen by localApi.ts from CUSTOM_ID_BASE, so they never clash with the catalogue)
+const VERSION = 2;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function open(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (e) => {
       const db = req.result;
-      db.createObjectStore("experiments", { keyPath: "id", autoIncrement: true });
-      db.createObjectStore("antibiograms", { keyPath: "id", autoIncrement: true }).createIndex("experiment_id", "experiment_id");
-      db.createObjectStore("plates", { keyPath: "id", autoIncrement: true }).createIndex("antibiogram_id", "antibiogram_id");
-      db.createObjectStore("blobs");
-      db.createObjectStore("templates", { keyPath: "id", autoIncrement: true }).createIndex("antibiotic_id", "antibiotic_id");
+      if (e.oldVersion < 1) {
+        db.createObjectStore("experiments", { keyPath: "id", autoIncrement: true });
+        db.createObjectStore("antibiograms", { keyPath: "id", autoIncrement: true }).createIndex("experiment_id", "experiment_id");
+        db.createObjectStore("plates", { keyPath: "id", autoIncrement: true }).createIndex("antibiogram_id", "antibiogram_id");
+        db.createObjectStore("blobs");
+        db.createObjectStore("templates", { keyPath: "id", autoIncrement: true }).createIndex("antibiotic_id", "antibiotic_id");
+      }
+      if (e.oldVersion < 2) db.createObjectStore("custom_antibiotics", { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error("Cannot open the browser database"));

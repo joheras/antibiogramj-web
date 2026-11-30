@@ -59,7 +59,8 @@ class Resolver:
 
 def identify_disks(db: Session, user_id: int, crops: list[np.ndarray], family_id: int | None = None,
                    standard_id: int | None = None) -> list[Identification]:
-    antibiotics = list(db.scalars(select(Antibiotic)))
+    # The OCR lexicon is the catalogue's; custom antibiotics are only recognised by the templates learned by their owner.
+    antibiotics = list(db.scalars(select(Antibiotic).where(Antibiotic.owner_id.is_(None))))
     with_breakpoints: set[int] = set()
     if family_id is not None and standard_id is not None:
         with_breakpoints = set(db.scalars(select(Breakpoint.antibiotic_id).where(

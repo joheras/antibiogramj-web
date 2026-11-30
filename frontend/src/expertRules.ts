@@ -10,6 +10,9 @@
 //  * SCR  EUCAST phenotypic screening tests to detect / exclude resistance (2022)
 //  * ATU  Areas of Technical Uncertainty copied from the breakpoint notes of the standard in use
 //
+// Custom antibiotics (lab-defined breakpoints) are not used by the rules: their names and categories are not
+// EUCAST's. When an agent was read on several disks every reading is kept: the rules use the most resistant category
+// and the smallest zone, and discordant readings are reported as a warning (duplicateReadings).
 // Only rules that can be evaluated from disk-diffusion categories/diameters are implemented; rules that need
 // MICs or molecular tests are reported as a warning that asks for them. Rules never change the stored
 // measurements: they produce messages and a suggested "reported" category per measurement.
@@ -823,6 +826,24 @@ function technicalUncertainty(ctx: Context) {
   }
 }
 
+// ---- the same antibiotic on several disks
+
+const URL_DISK = "https://www.eucast.org/ast-of-bacteria/disk-diffusion-methodology";
+
+function duplicateReadings(ctx: Context, measurements: Measurement[]) {
+  const byAntibiotic = new Map<number, Measurement[]>();
+  for (const m of measurements) byAntibiotic.set(m.antibiotic.id, [...(byAntibiotic.get(m.antibiotic.id) ?? []), m]);
+  for (const ms of byAntibiotic.values()) {
+    const cats = [...new Set(ms.map((m) => CATEGORY[m.category]).filter(Boolean))].sort((x, y) => RANK[x] - RANK[y]);
+    if (ms.length < 2 || cats.length < 2) continue;
+    const a = ms[0].antibiotic;
+    ctx.fire({ id: `Duplicate ${a.id}`, kind: "warning", source: "Same antibiotic on several disks", url: URL_DISK, agents: [a.name],
+      message: `${a.name} ${a.disk_content} was read on ${ms.length} disks with discordant results ` +
+        `(${ms.map((m) => `${m.diameter_mm.toFixed(1)} mm ${CATEGORY[m.category] ?? "–"}`).join(", ")}). ` +
+        (a.custom ? "Check the readings or repeat the test." : "The expert rules use the most resistant result; check the readings or repeat the test.") });
+  }
+}
+
 // ---------------------------------------------------------------- evaluation
 
 export function evaluate(a: Pick<Antibiogram, "family" | "genus" | "species" | "plates"> & { supplementary_tests?: Record<string, string> },
@@ -831,7 +852,7 @@ export function evaluate(a: Pick<Antibiogram, "family" | "genus" | "species" | "
   const measurements = a.plates.flatMap((p) => p.measurements);
   const tests = Object.fromEntries(supplementaryTestsFor(a).map((t) => [t.key, a.supplementary_tests?.[t.key]])
     .filter(([, v]) => v)) as Record<string, string>;
-  const ctx = new Context(new Isolate(measurements), o, tests);
+  const ctx = new Context(new Isolate(measurements.filter((m) => !m.antibiotic.custom)), o, tests);
 
   expectedResistant(ctx);
   expectedSusceptible(ctx);
@@ -846,6 +867,7 @@ export function evaluate(a: Pick<Antibiogram, "family" | "genus" | "species" | "
   if (haemophilus(o)) haemophilusRules(ctx);
   otherGroupsRules(ctx);
   if (!standard || standard.name.toUpperCase().startsWith("EUCAST")) technicalUncertainty(ctx);
+  duplicateReadings(ctx, measurements);
 
   // Reported category per measurement: forced rules ("regardless of the test result") win, the most
   // resistant first; the others only fill measurements that could not be categorised.

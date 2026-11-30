@@ -1,5 +1,5 @@
 // Client of the FastAPI backend (server mode). Authentication is an httpOnly cookie.
-import { ApiError, type Api, type ExperimentDetail, type Standard } from "./api";
+import { ApiError, type Api, type CustomAntibiotic, type ExperimentDetail, type Family, type Standard } from "./api";
 import { experimentWorkbook } from "./excel";
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -32,6 +32,12 @@ export const httpApi: Api = {
   families: () => request("GET", "/api/catalog/families"),
   antibiotics: () => request("GET", "/api/catalog/antibiotics"),
 
+  customAntibiotics: () => request("GET", "/api/custom-antibiotics"),
+  createCustomAntibiotic: (data) => request("POST", "/api/custom-antibiotics", data),
+  updateCustomAntibiotic: (id, data) => request("PUT", `/api/custom-antibiotics/${id}`, data),
+  deleteCustomAntibiotic: (id) => request("DELETE", `/api/custom-antibiotics/${id}`),
+  importCustomAntibiotics: (antibiotics) => request("POST", "/api/custom-antibiotics/import", { antibiotics }),
+
   experiments: () => request("GET", "/api/experiments"),
   experiment: (id) => request("GET", `/api/experiments/${id}`),
   createExperiment: (data) => request("POST", "/api/experiments", data),
@@ -44,7 +50,8 @@ export const httpApi: Api = {
   plateImage: async (id, annotated) => `/api/plates/${id}/image?annotated=${annotated}`,
   // Built in the browser so that it includes the expert system (/api/experiments/{id}/export.xlsx has no rules).
   exportExperiment: async (id, name) => experimentWorkbook(await request<ExperimentDetail>("GET", `/api/experiments/${id}`), name,
-    await request<Standard[]>("GET", "/api/catalog/standards")),
+    await request<Standard[]>("GET", "/api/catalog/standards"), await request<CustomAntibiotic[]>("GET", "/api/custom-antibiotics"),
+    await request<Family[]>("GET", "/api/catalog/families")),
 
   upload: (file) => {
     const form = new FormData();

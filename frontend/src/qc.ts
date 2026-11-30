@@ -33,7 +33,9 @@ export const USE_LABEL: Record<QcUse, string> = {
 /** "Cefuroxime iv" and "Cefuroxime oral" are the same disk. */
 const agentKey = (name: string, disk: string) => `${name.toLowerCase().replace(/ (iv|oral)$/, "").trim()}|${disk.trim()}`;
 
-export function qcRange(strain: QcStrain | undefined, antibiotic: Pick<Antibiotic, "name" | "disk_content">): QcRange | undefined {
+/** Custom antibiotics have no EUCAST QC range: the ranges are for the standardised commercial disks. */
+export function qcRange(strain: QcStrain | undefined, antibiotic: Pick<Antibiotic, "name" | "disk_content" | "custom">): QcRange | undefined {
+  if (antibiotic.custom) return undefined;
   const key = agentKey(antibiotic.name, antibiotic.disk_content);
   return strain?.ranges.find((r) => agentKey(r.agent, r.disk_content) === key);
 }

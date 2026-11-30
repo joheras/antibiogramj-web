@@ -6,8 +6,9 @@ from sqlalchemy.orm import Session
 
 from ..auth import current_user
 from ..db import get_db
-from ..models import Antibiotic, Breakpoint, Family, Standard
+from ..models import Antibiotic, Breakpoint, Family, Standard, User
 from ..schemas import AntibioticOut, BreakpointOut, FamilyOut, StandardOut
+from .custom import visible_antibiotics
 
 router = APIRouter(prefix="/api/catalog", tags=["catalog"], dependencies=[Depends(current_user)])
 
@@ -23,8 +24,10 @@ def families(db: Session = Depends(get_db)):
 
 
 @router.get("/antibiotics", response_model=list[AntibioticOut])
-def antibiotics(db: Session = Depends(get_db)):
-    return db.scalars(select(Antibiotic).order_by(Antibiotic.name, Antibiotic.disk_content)).all()
+def antibiotics(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The catalogue and the user's custom antibiotics."""
+    return db.scalars(select(Antibiotic).where(visible_antibiotics(user))
+                      .order_by(Antibiotic.name, Antibiotic.disk_content)).all()
 
 
 @router.get("/breakpoints", response_model=list[BreakpointOut])

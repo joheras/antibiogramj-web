@@ -54,9 +54,17 @@ class Family(Base):
     name: Mapped[str] = mapped_column(String(200), unique=True)
 
 
+# Ids of the antibiotics and breakpoints defined by users start here, so they can never clash with the catalogue
+# (whose ids are append-only and shared with the browser build, frontend/src/browser/catalog.json).
+CUSTOM_ID_BASE = 1_000_000
+
+
 class Antibiotic(Base):
+    """An antibiotic disk. Catalogue rows have no owner; rows with an owner are defined by that user (custom
+    antibiotics, with their own breakpoints and ids from CUSTOM_ID_BASE)."""
+
     __tablename__ = "antibiotics"
-    __table_args__ = (UniqueConstraint("name", "drug_class", "disk_content"),)
+    __table_args__ = (UniqueConstraint("owner_id", "name", "drug_class", "disk_content"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
@@ -65,20 +73,36 @@ class Antibiotic(Base):
     code: Mapped[str] = mapped_column(String(50))
     # Id the antibiotic had in the desktop AntibiogramJ (names the template folders).
     legacy_id: Mapped[int | None] = mapped_column(Integer, unique=True, nullable=True)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)
+
+    breakpoints: Mapped[list["Breakpoint"]] = relationship(order_by="Breakpoint.id", viewonly=True)
+
+    @property
+    def custom(self) -> bool:
+        return self.owner_id is not None
 
 
 class Breakpoint(Base):
+    """Zone-diameter breakpoints of a standard. Those of a custom antibiotic have no standard (they are
+    applied with the S/R operators of the experiment's standard) and no family when they apply to all."""
+
     __tablename__ = "breakpoints"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    standard_id: Mapped[int] = mapped_column(ForeignKey("standards.id", ondelete="CASCADE"), index=True)
-    family_id: Mapped[int] = mapped_column(ForeignKey("families.id"), index=True)
+    standard_id: Mapped[int | None] = mapped_column(ForeignKey("standards.id", ondelete="CASCADE"), index=True, nullable=True)
+    family_id: Mapped[int | None] = mapped_column(ForeignKey("families.id"), index=True, nullable=True)
     antibiotic_id: Mapped[int] = mapped_column(ForeignKey("antibiotics.id"), index=True)
     case: Mapped[str] = mapped_column(String(1000), default="")
     available: Mapped[bool] = mapped_column(Boolean, default=True)
     susceptible: Mapped[float | None] = mapped_column(Float, nullable=True)
     resistant: Mapped[float | None] = mapped_column(Float, nullable=True)
     comments: Mapped[str] = mapped_column(Text, default="")
+
+    family: Mapped[Family | None] = relationship()
+
+    @property
+    def custom(self) -> bool:
+        return self.standard_id is None
 
 
 # ------------------------------------------------------------------- user data
@@ -162,6 +186,8 @@ class Measurement(Base):
     category: Mapped[str] = mapped_column(String(45))
     microcolonies: Mapped[bool] = mapped_column(Boolean, default=False)
     interpretation: Mapped[str] = mapped_column(String(1000), default="")
+    # Blank disk impregnated by the lab: chosen by hand, never identified nor learned as a template.
+    blank_disk: Mapped[bool | None] = mapped_column(Boolean, default=False, nullable=True)
     # First interpretation of a measurement copied by a reinterpretation with another standard (None otherwise):
     # its standard, its category and whether that category was set by hand.
     original_standard_id: Mapped[int | None] = mapped_column(ForeignKey("standards.id"), nullable=True)

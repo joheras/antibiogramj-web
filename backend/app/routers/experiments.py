@@ -15,9 +15,10 @@ from ..excel import experiment_workbook
 from ..models import Antibiogram, Antibiotic, Breakpoint, Experiment, Family, Measurement, Plate, Standard, User
 from ..schemas import (AntibiogramUpdate, ExperimentDetail, ExperimentIn, ExperimentOut, ExperimentSummary, PlateIn,
                        PlateOut, ReinterpretIn)
-from ..standards import CATEGORIES, categorise, pick_breakpoint
+from ..standards import CATEGORIES, breakpoint_candidates, categorise, pick_breakpoint
 from ..templates import learn
 from .analysis import diameter_mm, get_upload, px_per_mm
+from .custom import visible_antibiotics
 
 router = APIRouter(prefix="/api", tags=["experiments"])
 
@@ -145,7 +146,7 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
 
     # Antibiotics with the same name and disk may be listed under another drug class in each standard.
     same_disk: dict[tuple[str, str], list[int]] = {}
-    for a in db.scalars(select(Antibiotic).order_by(Antibiotic.id)):
+    for a in db.scalars(select(Antibiotic).where(Antibiotic.owner_id.is_(None)).order_by(Antibiotic.id)):
         same_disk.setdefault((a.name.lower(), a.disk_content), []).append(a.id)
     breakpoints: dict[tuple[int, int], list[Breakpoint]] = {}
     for b in db.scalars(select(Breakpoint).where(Breakpoint.standard_id == standard.id).order_by(Breakpoint.id)):
@@ -168,17 +169,19 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
                               disk_mm=p.disk_mm, px_per_mm=p.px_per_mm, created_at=p.created_at)
                 db.add(plate)
                 db.flush()
-                annotations, used = [], {m.antibiotic_id for m in p.measurements}
+                annotations = []
                 for m in p.measurements:
                     antibiotic_id, candidates = m.antibiotic_id, breakpoints.get((a.family_id, m.antibiotic_id), [])
-                    if not candidates:
+                    if m.antibiotic.custom:  # lab-defined breakpoints, whatever the standard
+                        candidates = breakpoint_candidates(db, standard.id, a.family_id, m.antibiotic)
+                    elif not candidates:
                         for other in same_disk.get((m.antibiotic.name.lower(), m.antibiotic.disk_content), []):
-                            if other not in used and breakpoints.get((a.family_id, other)):
-                                used.discard(antibiotic_id)
-                                used.add(other)
+                            if breakpoints.get((a.family_id, other)):
                                 antibiotic_id, candidates = other, breakpoints[(a.family_id, other)]
                                 break
-                    breakpoint = pick_breakpoint(candidates, m.breakpoint.case if m.breakpoint else None)
+                    breakpoint = next((b for b in candidates if b.id == m.breakpoint_id), None) if m.antibiotic.custom \
+                        else None
+                    breakpoint = breakpoint or pick_breakpoint(candidates, m.breakpoint.case if m.breakpoint else None)
                     category = categorise(m.diameter_mm, breakpoint, standard)
                     if m.original_standard_id is None:
                         original = (m.standard_id, m.category,
@@ -189,7 +192,8 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
                                        breakpoint_id=breakpoint.id if breakpoint else None, disk_cx=m.disk_cx,
                                        disk_cy=m.disk_cy, disk_r=m.disk_r, halo_r=m.halo_r,
                                        diameter_mm=m.diameter_mm, category=category, microcolonies=m.microcolonies,
-                                       interpretation=m.interpretation, original_standard_id=original[0],
+                                       interpretation=m.interpretation, blank_disk=bool(m.blank_disk),
+                                       original_standard_id=original[0],
                                        original_category=original[1], original_overridden=original[2]))
                     annotations.append({
                         "disk": cvp.Circle(m.disk_cx, m.disk_cy, m.disk_r), "halo_r": m.halo_r,
@@ -250,10 +254,10 @@ def create_plate(body: PlateIn, db: Session = Depends(get_db), user: User = Depe
                             "Give an antibiogram, or an experiment and the bacteria data")
 
     standard = antibiogram.experiment.standard
-    antibiotic_ids = [m.antibiotic_id for m in body.measurements]
-    if len(set(antibiotic_ids)) != len(antibiotic_ids):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Each antibiotic can appear only once per plate")
-    antibiotics = {a.id: a for a in db.scalars(select(Antibiotic).where(Antibiotic.id.in_(antibiotic_ids)))}
+    # The same antibiotic may be on several disks of a plate (every reading is kept).
+    antibiotic_ids = {m.antibiotic_id for m in body.measurements}
+    antibiotics = {a.id: a for a in db.scalars(select(Antibiotic).where(
+        Antibiotic.id.in_(antibiotic_ids), visible_antibiotics(user)))}
     if len(antibiotics) != len(antibiotic_ids):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown antibiotic")
 
@@ -267,9 +271,7 @@ def create_plate(body: PlateIn, db: Session = Depends(get_db), user: User = Depe
 
     annotations = []
     for m in body.measurements:
-        candidates = db.scalars(select(Breakpoint).where(
-            Breakpoint.standard_id == standard.id, Breakpoint.family_id == antibiogram.family_id,
-            Breakpoint.antibiotic_id == m.antibiotic_id).order_by(Breakpoint.id)).all()
+        candidates = breakpoint_candidates(db, standard.id, antibiogram.family_id, antibiotics[m.antibiotic_id])
         if m.breakpoint_id is None:
             breakpoint = candidates[0] if candidates else None
         else:
@@ -281,14 +283,16 @@ def create_plate(body: PlateIn, db: Session = Depends(get_db), user: User = Depe
         db.add(Measurement(plate_id=plate.id, antibiotic_id=m.antibiotic_id, standard_id=standard.id,
                            breakpoint_id=breakpoint.id if breakpoint else None, disk_cx=m.disk.cx,
                            disk_cy=m.disk.cy, disk_r=m.disk.r, halo_r=m.halo_r, diameter_mm=diameter,
-                           category=category, microcolonies=m.microcolonies, interpretation=m.interpretation))
+                           category=category, microcolonies=m.microcolonies, interpretation=m.interpretation,
+                           blank_disk=m.blank_disk))
         disk = cvp.Circle(m.disk.cx, m.disk.cy, m.disk.r)
         annotations.append({
             "disk": disk, "halo_r": m.halo_r, "code": antibiotics[m.antibiotic_id].code, "category": category,
             "s_r": breakpoint.susceptible * scale / 2 if breakpoint and breakpoint.susceptible else None,
             "r_r": breakpoint.resistant * scale / 2 if breakpoint and breakpoint.resistant else None,
         })
-        learn(db, user.id, m.antibiotic_id, cvp.disk_crop(image, disk))
+        if not m.blank_disk:  # a blank disk has no printed code to learn
+            learn(db, user.id, m.antibiotic_id, cvp.disk_crop(image, disk))
 
     storage.save_image(cvp.render_annotations(image, annotations), plate.annotated_path)
     original = upload.original_path

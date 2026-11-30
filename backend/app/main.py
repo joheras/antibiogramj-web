@@ -6,11 +6,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, select, text
+from sqlalchemy.schema import CreateTable
 
 from .config import BASE_DIR, settings
 from .db import Base, SessionLocal, engine
-from .models import Standard
-from .routers import analysis, auth, catalog, experiments
+from .models import Antibiotic, Breakpoint, Standard
+from .routers import analysis, auth, catalog, custom, experiments
 from .standards import load_standard, load_supplementary_disks, standard_key
 
 # Loaded on first start, in the same order as the desktop application so the
@@ -29,6 +30,7 @@ def init_db() -> None:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(engine)
     add_missing_columns()
+    allow_custom_antibiotics()
     with SessionLocal() as db:
         seed_standards(db)
         analysis.purge_old_uploads(db)
@@ -41,7 +43,9 @@ ADDED_COLUMNS = [("antibiograms", "supplementary_tests", "JSON"),
                  ("experiments", "reinterpreted_from", "VARCHAR(250)"),
                  ("measurements", "original_standard_id", "INTEGER REFERENCES standards(id)"),
                  ("measurements", "original_category", "VARCHAR(45)"),
-                 ("measurements", "original_overridden", "BOOLEAN")]
+                 ("measurements", "original_overridden", "BOOLEAN"),
+                 ("antibiotics", "owner_id", "INTEGER REFERENCES users(id)"),
+                 ("measurements", "blank_disk", "BOOLEAN")]
 
 
 def add_missing_columns(bind=None) -> None:
@@ -51,6 +55,55 @@ def add_missing_columns(bind=None) -> None:
         for table, column, ddl in ADDED_COLUMNS:
             if inspector.has_table(table) and column not in {c["name"] for c in inspector.get_columns(table)}:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+
+
+def allow_custom_antibiotics(bind=None) -> None:
+    """Schema of databases created before custom antibiotics: breakpoints without standard or family, and
+    antibiotics unique per owner (not across all users)."""
+    bind = bind if bind is not None else engine
+    inspector = inspect(bind)
+    if not inspector.has_table("breakpoints") or not inspector.has_table("antibiotics"):
+        return
+    columns = {c["name"]: c for c in inspector.get_columns("breakpoints")}
+    relax = not columns["standard_id"]["nullable"] or not columns["family_id"]["nullable"]
+    old_unique = [u for u in inspector.get_unique_constraints("antibiotics")
+                  if set(u["column_names"]) == {"name", "drug_class", "disk_content"}]
+    if not relax and not old_unique:
+        return
+    if bind.dialect.name == "sqlite":  # SQLite cannot alter constraints: the tables are rebuilt
+        with bind.connect() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            conn.commit()
+            for table in ([Antibiotic.__table__] if old_unique else []) + ([Breakpoint.__table__] if relax else []):
+                _rebuild_sqlite_table(conn, table)
+            conn.commit()
+            conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+            conn.commit()
+        return
+    with bind.begin() as conn:
+        if relax:
+            conn.execute(text("ALTER TABLE breakpoints ALTER COLUMN standard_id DROP NOT NULL"))
+            conn.execute(text("ALTER TABLE breakpoints ALTER COLUMN family_id DROP NOT NULL"))
+        if old_unique:
+            for u in old_unique:
+                conn.execute(text(f'ALTER TABLE antibiotics DROP CONSTRAINT "{u["name"]}"'))
+            conn.execute(text("ALTER TABLE antibiotics ADD CONSTRAINT antibiotics_owner_id_name_drug_class_disk_content_key "
+                              "UNIQUE (owner_id, name, drug_class, disk_content)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_antibiotics_owner_id ON antibiotics (owner_id)"))
+
+
+def _rebuild_sqlite_table(conn, table) -> None:
+    """Recreate a table with its current definition, keeping its rows (https://sqlite.org/lang_altertable.html)."""
+    new = f"{table.name}__new"
+    ddl = str(CreateTable(table).compile(conn)).replace(f"CREATE TABLE {table.name} ", f"CREATE TABLE {new} ", 1)
+    existing = {c["name"] for c in inspect(conn).get_columns(table.name)}
+    columns = ", ".join(f'"{c.name}"' for c in table.columns if c.name in existing)
+    conn.exec_driver_sql(ddl)
+    conn.exec_driver_sql(f"INSERT INTO {new} ({columns}) SELECT {columns} FROM {table.name}")
+    conn.exec_driver_sql(f"DROP TABLE {table.name}")
+    conn.exec_driver_sql(f"ALTER TABLE {new} RENAME TO {table.name}")
+    for index in table.indexes:
+        index.create(conn, checkfirst=True)
 
 
 def seed_standards(db) -> None:
@@ -97,7 +150,7 @@ async def security_headers(request: Request, call_next):
     return response
 
 
-for r in (auth.router, catalog.router, analysis.router, experiments.router):
+for r in (auth.router, catalog.router, custom.router, analysis.router, experiments.router):
     app.include_router(r)
 
 

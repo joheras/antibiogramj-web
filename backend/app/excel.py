@@ -45,6 +45,19 @@ def _category(category: str, standard) -> str:
     return "Susceptible, increased exposure" if category == "Intermediate" and increased else category
 
 
+CUSTOM_LABEL = "Custom breakpoints (lab-defined, not EUCAST/CLSI)"
+
+
+def _standard(m) -> str:
+    """Source of the interpretation: the standard, or the lab's own breakpoints of a custom antibiotic."""
+    return CUSTOM_LABEL if m.antibiotic.custom else f"{m.standard.name} {m.standard.version}"
+
+
+def _disk(m) -> str:
+    tags = [t for t, on in (("custom breakpoints", m.antibiotic.custom), ("blank disk", m.blank_disk)) if on]
+    return f"{m.antibiotic.name} {m.antibiotic.disk_content}" + (f" [{', '.join(tags)}]" if tags else "")
+
+
 def _limit(bp, attr: str):
     return getattr(bp, attr) if bp is not None else None
 
@@ -57,6 +70,8 @@ def _qc_cells(strain: dict | None, m) -> tuple[list, str | None]:
     """QC strain, range, target and result of a measurement (empty when not a QC strain), and the status."""
     if strain is None:
         return ["", "", "", ""], None
+    if m.antibiotic.custom:  # EUCAST QC ranges are for the standardised commercial disks
+        return [strain["id"], "", "", qc.STATUS_LABEL["no-range"]], "no-range"
     r, status = qc.result(strain, m.antibiotic.name, m.antibiotic.disk_content, m.diameter_mm)
     target = (r.get("target") or r.get("expected_category", "")) if r else ""
     return [strain["id"], qc.range_label(r) if r else "", target, qc.STATUS_LABEL[status]], status
@@ -75,7 +90,7 @@ def experiment_workbook(experiment: Experiment) -> bytes:
     _header(ws, 6, ["Antibiogram", "Family", "Genus", "Species", "Strain", "Sample", "Plate", "Antibiotic",
                     "Code", "Disk content", "Diameter (mm)", "Category", "Microcolonies", "Interpretation",
                     "Breakpoint case", "S limit (mm)", "R limit (mm)", "QC strain", "QC range (mm)", "QC target",
-                    "QC result", "Standard", "Original standard", "Original category"])
+                    "QC result", "Standard", "Original standard", "Original category", "Blank disk"])
     for a in experiment.antibiograms:
         strain = qc.strain(a.qc_strain)
         for p in a.plates:
@@ -88,10 +103,11 @@ def experiment_workbook(experiment: Experiment) -> bytes:
                            _category(m.category, experiment.standard),
                            "Yes" if m.microcolonies else "No", m.interpretation,
                            m.breakpoint.case if m.breakpoint else "", _limit(m.breakpoint, "susceptible"),
-                           _limit(m.breakpoint, "resistant"), *qc_cells, f"{m.standard.name} {m.standard.version}",
+                           _limit(m.breakpoint, "resistant"), *qc_cells, _standard(m),
                            f"{original.name} {original.version}" if original else "",
                            (_category(m.original_category, original)
-                            + (" (set manually)" if m.original_overridden else "")) if original else ""])
+                            + (" (set manually)" if m.original_overridden else "")) if original else "",
+                           "Yes" if m.blank_disk else "No"])
                 fill = _CATEGORY_FILL.get(m.category)
                 if fill:
                     ws.cell(row=ws.max_row, column=12).fill = fill
@@ -118,7 +134,7 @@ def experiment_workbook(experiment: Experiment) -> bytes:
         for p in a.plates:
             for m in p.measurements:
                 qc_cells, status = _qc_cells(strain, m)
-                ws.append([f"{m.antibiotic.name} {m.antibiotic.disk_content}", _category(m.category, experiment.standard),
+                ws.append([_disk(m), _category(m.category, experiment.standard),
                            "Yes" if m.microcolonies else "No", m.interpretation, m.diameter_mm, p.id,
                            *(qc_cells[1:] if strain else [])])
                 fill = _CATEGORY_FILL.get(m.category)
@@ -126,6 +142,25 @@ def experiment_workbook(experiment: Experiment) -> bytes:
                     ws.cell(row=ws.max_row, column=2).fill = fill
                 if status in _QC_FILL:
                     ws.cell(row=ws.max_row, column=9).fill = _QC_FILL[status]
+        _autosize(ws)
+
+    custom = {m.antibiotic.id: m.antibiotic for a in experiment.antibiograms for p in a.plates for m in p.measurements
+              if m.antibiotic.custom}
+    if custom:
+        ws = wb.create_sheet("Custom antibiotics")
+        ws.append([f"Breakpoints defined by the laboratory, applied with the S/R rules of {experiment.standard.name} "
+                   f"{experiment.standard.version} (S {experiment.standard.susceptible_op} S breakpoint, "
+                   f"R {experiment.standard.resistant_op} R breakpoint). They are not EUCAST or CLSI breakpoints."])
+        _header(ws, 2, ["Antibiotic", "Code", "Disk content", "Drug class", "Family", "S breakpoint (mm)",
+                        "R breakpoint (mm)", "Comments"])
+        for antibiotic in sorted(custom.values(), key=lambda x: (x.name, x.disk_content)):
+            rows = sorted(antibiotic.breakpoints, key=lambda b: (b.family is None, b.family.name if b.family else ""))
+            rows = rows or [None]
+            for bp in rows:
+                family = "" if bp is None else "All families" if bp.family is None else \
+                    family_label(bp.family.name, experiment.standard)
+                ws.append([antibiotic.name, antibiotic.code, antibiotic.disk_content, antibiotic.drug_class, family,
+                           _limit(bp, "susceptible"), _limit(bp, "resistant"), bp.comments if bp else "No breakpoints"])
         _autosize(ws)
 
     buffer = BytesIO()

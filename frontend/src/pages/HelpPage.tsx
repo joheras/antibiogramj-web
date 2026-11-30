@@ -24,6 +24,7 @@ const SECTIONS = [
   ["results", "Results and export"],
   ["qc", "Quality control"],
   ["standards", "Standards and categories"],
+  ["custom-antibiotics", "Your own antibiotics and blank disks"],
   ["expert", "Expert system"],
   ["phenotypes", "Resistance phenotypes (ESBL, AmpC, carbapenemases)"],
   ["data", "Where your data is"],
@@ -208,7 +209,10 @@ export default function HelpPage() {
               <span className="auto review">check</span> and the most likely readings are shown as <b>Read as</b> buttons:
               click one to choose it. Correct any wrong or empty entry with the dropdown (antibiotics are grouped by class).
               When you save the plate, AntibiogramJ also learns the appearance of the confirmed disks, so recognition
-              improves with use. The same antibiotic cannot be assigned to two disks.</p>
+              improves with use. The same antibiotic can be on several disks (for example to repeat a test on the same
+              plate); every reading is kept. Tick <b>blank</b> for a blank disk impregnated in your lab and choose its
+              antibiotic, usually one of <a href="#custom-antibiotics" onClick={go("custom-antibiotics")}>your own antibiotics</a>:
+              blank disks are not read nor learned.</p>
             {MODE === "browser" && <p className="muted small">The first time, the recognition model (a few MB) is
               downloaded from this site; then it is kept by the browser and works offline. Reading takes about one
               second per disk.</p>}
@@ -302,6 +306,26 @@ export default function HelpPage() {
               The original experiment does not change, and every result of the copy shows its first category and standard
               in the <b>Original</b> column (also in the Excel export). Categories set by hand are recalculated; antibiotics
               without a breakpoint in the new standard become <i>Not available</i>.</p>
+          </section>
+
+          <section id="custom-antibiotics" className="card">
+            <h2>Your own antibiotics and blank disks</h2>
+            <p>The <Link to="/antibiotics">Antibiotics</Link> page (top bar) keeps the antibiotics that are not in the
+              standards — for example those you impregnate on <b>blank disks</b> — with the zone-diameter breakpoints of
+              your laboratory. Each one has a name, a code (the label drawn on the plate), the disk content and a drug class,
+              and S and R breakpoints in mm either for <b>all families</b> or for particular bacteria families (the one of
+              the family is used first). Add them by hand with <b>New antibiotic</b>, or download the <b>Excel template</b>,
+              fill in one row per breakpoint and <b>Import</b> it (antibiotics with the same name and disk content are
+              updated). {MODE === "browser" ? "They are stored in this browser and included in backups and Google Drive copies." : "They belong to your account."}</p>
+            <p>They appear first in the antibiotic list of step 4. Their results are categorised with the S/R rules of the
+              experiment's standard (EUCAST: S ≥ S, R &lt; R; CLSI: S ≥ S, R ≤ R) and are labelled <b>custom</b> in the
+              results and <i>Custom breakpoints (lab-defined, not EUCAST/CLSI)</i> in the Excel export, which also lists
+              their breakpoints in a sheet of their own. The expert rules, the resistance phenotypes and the EUCAST QC
+              ranges do not use them. A reinterpretation keeps their breakpoints. Editing the breakpoints does not change
+              results already saved; an antibiotic used by saved results cannot be deleted.</p>
+            <p><b>The same antibiotic on several disks.</b> Every reading is shown (marked ×2, ×3…). The expert rules use
+              the most resistant category (and the phenotypes the smallest zone), and warn when the readings of an
+              antibiotic disagree; QC checks each reading.</p>
           </section>
 
           <section id="expert" className="card">

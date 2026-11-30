@@ -8,6 +8,7 @@ import ExperimentsPage from "./pages/ExperimentsPage";
 import ExperimentPage from "./pages/ExperimentPage";
 import HelpPage from "./pages/HelpPage";
 import PlatePage from "./pages/PlatePage";
+import AntibioticsPage from "./pages/AntibioticsPage";
 import WizardPage from "./pages/WizardPage";
 // Google Drive, phone capture and inbox (browser build only; empty in the server build).
 import { CapturePage, DriveStatus, InboxPage, initCloud } from "virtual:browser-ui";
@@ -32,6 +33,8 @@ export default function App() {
     }
   }, []);
 
+  const reloadCatalog = useCallback(async () => setCatalog(await loadCatalog()), []);
+
   useEffect(() => { if (MODE === "browser") initCloud(); }, []);
 
   useEffect(() => {
@@ -53,11 +56,12 @@ export default function App() {
   if (user === null || !catalog) return <AuthPage onLogin={onLogin} />;
 
   return (
-    <SessionContext.Provider value={{ user, catalog, logout }}>
+    <SessionContext.Provider value={{ user, catalog, reloadCatalog, logout }}>
       <header className="topbar">
         <Link to="/" className="brand"><span className="logo" aria-hidden>◉</span> AntibiogramJ</Link>
         {MODE === "server" ? (
           <div className="topbar-user">
+            <Link to="/antibiotics" className="topbar-link" title="Your own antibiotics and breakpoints">Antibiotics</Link>
             <Link to="/help" className="topbar-link">Help</Link>
             <span title={user.email}>{user.name || user.email}{user.lab && <span className="muted"> · {user.lab}</span>}</span>
             <button className="ghost" onClick={logout}>Sign out</button>
@@ -67,6 +71,7 @@ export default function App() {
             {pwa.canInstall && <button className="small" onClick={promptInstall} title="Install AntibiogramJ as an app on this device">Install</button>}
             <Link to="/capture" className="topbar-link" title="Take photos with this phone and send them to your Google Drive">Capture</Link>
             <Link to="/inbox" className="topbar-link" title="Photos waiting to be analysed">Inbox</Link>
+            <Link to="/antibiotics" className="topbar-link" title="Your own antibiotics and breakpoints">Antibiotics</Link>
             <Link to="/help" className="topbar-link">Help</Link>
             <span className="tag topbar-offline" title="Images and results are stored in this browser; they are only sent to your own Google Drive if you connect it.">Data stays in this browser</span>
           </div>
@@ -86,6 +91,7 @@ export default function App() {
           <Route path="/experiments/:id" element={<ExperimentPage />} />
           <Route path="/experiments/:id/add-plate" element={<WizardPage />} />
           <Route path="/plates/:id" element={<PlatePage />} />
+          <Route path="/antibiotics" element={<AntibioticsPage />} />
           <Route path="/help" element={<HelpPage />} />
           {MODE === "browser" && <Route path="/capture" element={<CapturePage />} />}
           {MODE === "browser" && <Route path="/inbox" element={<InboxPage />} />}
