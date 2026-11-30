@@ -1,6 +1,7 @@
 """Image-analysis wizard (workspace/wizard/step*.java).
 
 1. upload        -> store the image, suggest the plate region and check the photo quality
+   rotate        -> optional: turn the stored image by quarter turns (before cropping)
 2. process       -> crop + optional automatic brightness/contrast
 3. disks         -> detect antibiotic disks (user then edits them)
 4. identify      -> read the code printed on every disk (OCR, templates as fallback)
@@ -26,7 +27,7 @@ from ..db import get_db
 from ..identify import identify_disks
 from ..models import Antibiotic, Family, Standard, Upload, User
 from ..schemas import (BreakpointOut, CircleIO, DisksOut, HaloResult, HalosIn, HalosOut, IdentifyIn,
-                       IdentifyOut, ProcessIn, ProcessOut, UploadOut)
+                       IdentifyOut, ProcessIn, ProcessOut, RotateIn, UploadOut)
 from ..standards import breakpoint_candidates, categorise
 from .custom import visible_antibiotics
 
@@ -92,6 +93,15 @@ def upload_image_file(upload_id: str, stage: str = "working", db: Session = Depe
     if not rel:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Image not available")
     return FileResponse(storage.abs_path(rel), media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/uploads/{upload_id}/rotate", response_model=ProcessOut)
+def rotate(upload_id: str, body: RotateIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Rotate the original image in place (PNG, lossless); the client rotates its circles to match."""
+    upload = get_upload(db, user, upload_id)
+    image = cvp.rotate_quarter(storage.load_image(upload.original_path), body.turns)
+    storage.save_image(image, upload.original_path)
+    return ProcessOut(width=image.shape[1], height=image.shape[0])
 
 
 @router.post("/uploads/{upload_id}/process", response_model=ProcessOut)

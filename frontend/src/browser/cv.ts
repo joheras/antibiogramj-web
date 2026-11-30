@@ -175,6 +175,24 @@ export function detectPlate(cv: CV, img: Rgb): Circle | null {
   });
 }
 
+/** Rotation by quarter turns clockwise (negative: anticlockwise), as cv2.rotate; lossless. */
+export function rotateQuarter(img: Rgb, turns: number): Rgb {
+  const t = ((turns % 4) + 4) % 4;
+  if (t === 0) return img;
+  const { width: w, height: h, data } = img;
+  const W = t === 2 ? w : h, H = t === 2 ? h : w;
+  const out = new Uint8Array(data.length);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // Destination of source pixel (x, y).
+      const [X, Y] = t === 1 ? [h - 1 - y, x] : t === 2 ? [w - 1 - x, h - 1 - y] : [y, w - 1 - x];
+      const s = (y * w + x) * 3, d = (Y * W + X) * 3;
+      out[d] = data[s]; out[d + 1] = data[s + 1]; out[d + 2] = data[s + 2];
+    }
+  }
+  return { width: W, height: H, data: out };
+}
+
 export function crop(img: Rgb, x: number, y: number, w: number, h: number): Rgb {
   const x0 = Math.max(0, Math.trunc(x)), y0 = Math.max(0, Math.trunc(y));
   const x1 = Math.min(img.width, Math.trunc(x + w)), y1 = Math.min(img.height, Math.trunc(y + h));

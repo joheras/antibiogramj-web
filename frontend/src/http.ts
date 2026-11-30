@@ -59,6 +59,7 @@ export const httpApi: Api = {
     return request("POST", "/api/analysis/uploads", form);
   },
   uploadImage: async (id, stage, version = 0) => `/api/analysis/uploads/${id}/image?stage=${stage}&v=${version}`,
+  rotate: (id, turns) => request("POST", `/api/analysis/uploads/${id}/rotate`, { turns }),
   process: (id, crop, autoContrast) =>
     request("POST", `/api/analysis/uploads/${id}/process`, { crop, auto_contrast: autoContrast }),
   detectDisks: (id) => request("POST", `/api/analysis/uploads/${id}/disks`),

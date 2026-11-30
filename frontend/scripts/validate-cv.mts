@@ -46,6 +46,15 @@ const quality = C.photoQuality(cv, image, plate);
 if (quality.warnings.length || ref.quality.warnings.length) failures.push(`quality warnings: ${quality.warnings} vs ${ref.quality.warnings}`);
 near(quality.metrics.sharpness, ref.quality.metrics.sharpness, 0.5, "quality.sharpness");
 near(quality.metrics.glare_fraction, ref.quality.metrics.glare_fraction, 0.001, "quality.glare_fraction");
+// Rotation in Pre-processing: the same pixels as cv.rotate (cv2.rotate in the backend).
+const small = C.crop(image, 0, 0, 301, 200);
+for (const [turns, code] of [[1, cv.ROTATE_90_CLOCKWISE], [2, cv.ROTATE_180], [-1, cv.ROTATE_90_COUNTERCLOCKWISE]]) {
+  const mine = C.rotateQuarter(small, turns);
+  const want = C.fromMat((() => { const src = C.toMat(cv, small), dst = new cv.Mat(); cv.rotate(src, dst, code); src.delete(); return dst; })());
+  if (mine.width !== want.width || mine.height !== want.height || mine.data.some((v, i) => v !== want.data[i])) {
+    failures.push(`rotation by ${turns} quarter turn(s) differs from cv.rotate`);
+  }
+}
 let c = C.crop(image, Math.round(plate.cx - plate.r), Math.round(plate.cy - plate.r), Math.round(2 * plate.r), Math.round(2 * plate.r));
 const s = 1600 / Math.max(c.width, c.height);
 c = C.enhanceContrast(C.resizeRgb(cv, c, Math.round(c.width * s), Math.round(c.height * s)));
@@ -83,5 +92,5 @@ if (failures.length) {
   console.error("FAILED\n  " + failures.join("\n  "));
   process.exit(1);
 }
-console.log(`OK: plate, photo quality, ${disks.length} disks, antibiotics, halos and OCR readings match the Python backend`);
+console.log(`OK: rotation, plate, photo quality, ${disks.length} disks, antibiotics, halos and OCR readings match the Python backend`);
 console.log(`OCR (onnxruntime-web WASM, 1 thread): ${msPerDisk} ms per disk`);

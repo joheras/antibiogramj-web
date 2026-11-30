@@ -1,0 +1,19 @@
+.nudge { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.nudge-title { font-size: 0.85rem; font-weight: 600; }
+.nudge-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.dpad { display: grid; grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); gap: 2px; flex: none; }
+.dpad button { width: 38px; height: 38px; padding: 0; justify-content: center; font-size: 0.8rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.dpad .up { grid-area: 1 / 2; }
+.dpad .left { grid-area: 2 / 1; }
+.dpad .right { grid-area: 2 / 3; }
+.dpad .down { grid-area: 3 / 2; }
+.nudge-size { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 150px; font-size: 0.9rem; color: var(--muted); }
+.nudge-size .step-btn { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.nudge-size input[type="number"] { width: 80px; flex: 1; min-width: 60px; }
+.nudge-hint { margin: 0; }
+@media (pointer: coarse) {
+  .dpad { grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); }
+  .dpad button { width: 44px; height: 44px; }
+  .nudge-size .step-btn { width: 44px; height: 44px; }
+  .nudge-keys { display: none; }
+}

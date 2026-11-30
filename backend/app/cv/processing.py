@@ -62,6 +62,15 @@ def detect_plate(image: np.ndarray) -> Circle | None:
     return Circle(float(cx) / scale, float(cy) / scale, float(r) / scale)
 
 
+_ROTATIONS = (None, cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_180, cv2.ROTATE_90_COUNTERCLOCKWISE)
+
+
+def rotate_quarter(image: np.ndarray, turns: int) -> np.ndarray:
+    """Rotate by ``turns`` quarter turns clockwise (negative: anticlockwise); lossless."""
+    code = _ROTATIONS[turns % 4]
+    return image if code is None else cv2.rotate(image, code)
+
+
 def crop(image: np.ndarray, x: int, y: int, w: int, h: int) -> np.ndarray:
     H, W = image.shape[:2]
     x0, y0 = max(0, int(x)), max(0, int(y))

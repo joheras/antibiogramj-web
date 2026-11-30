@@ -273,6 +273,32 @@ def test_full_analysis_flow(alice, bob):
     assert alice.delete(f"/api/experiments/{copy['id']}").status_code == 204
 
 
+def test_rotate_upload(alice, bob):
+    import cv2
+    import numpy as np
+    data = (IMAGES / "1.tiff").read_bytes()
+    up = alice.post("/api/analysis/uploads", files={"file": ("1.tiff", data, "image/tiff")}).json()
+    uid, w, h = up["upload_id"], up["width"], up["height"]
+
+    def original():
+        png = alice.get(f"/api/analysis/uploads/{uid}/image?stage=original").content
+        return cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+
+    before = original()
+    assert bob.post(f"/api/analysis/uploads/{uid}/rotate", json={"turns": 1}).status_code == 404
+    assert alice.post(f"/api/analysis/uploads/{uid}/rotate", json={"turns": 5}).status_code == 422
+    r = alice.post(f"/api/analysis/uploads/{uid}/rotate", json={"turns": 1})
+    assert r.status_code == 200 and r.json() == {"width": h, "height": w}
+    assert np.array_equal(original(), np.rot90(before, -1))  # clockwise
+    alice.post(f"/api/analysis/uploads/{uid}/rotate", json={"turns": -1})
+    assert np.array_equal(original(), before)  # lossless
+    # Cropping works in the rotated frame.
+    alice.post(f"/api/analysis/uploads/{uid}/rotate", json={"turns": 2})
+    p = up["plate"]
+    turned = {"cx": w - 1 - p["cx"], "cy": h - 1 - p["cy"], "r": p["r"]}
+    assert alice.post(f"/api/analysis/uploads/{uid}/process", json={"crop": turned}).status_code == 200
+
+
 def test_rejects_non_images(alice):
     r = alice.post("/api/analysis/uploads", files={"file": ("x.png", b"not an image", "image/png")})
     assert r.status_code == 422
