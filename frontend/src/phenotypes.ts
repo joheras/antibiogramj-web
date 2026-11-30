@@ -91,7 +91,7 @@ const zone = (m: Measurement) => `${disk(m)}: ${mm(m.diameter_mm)} mm`;
  *  of the antibiogram. Combination disks without a plain disk are returned in ``unpaired``. */
 export function combinationPairs(a: Pick<Antibiogram, "plates">): { pairs: Pair[]; unpaired: Measurement[] } {
   const pairs: Pair[] = [], unpaired: Measurement[] = [];
-  const all = a.plates.flatMap((p) => p.measurements.map((m) => ({ m, plate: p.id })));
+  const all = a.plates.flatMap((p) => p.measurements.filter((m) => !m.antibiotic.custom).map((m) => ({ m, plate: p.id })));
   for (const { m, plate } of all) {
     const spec = combinationOf(m);
     if (!spec) continue;
@@ -460,7 +460,8 @@ function mrsa(r: Results, o: Organism, tests: Record<string, string>): Phenotype
 export function detectPhenotypes(a: Pick<Antibiogram, "family" | "genus" | "species" | "plates"> & { supplementary_tests?: Record<string, string> }): PhenotypeReport {
   const o = organismOf(a);
   const tests = a.supplementary_tests ?? {};
-  const r = new Results(a.plates.flatMap((p) => p.measurements));
+  // Custom antibiotics (lab-defined breakpoints) are not used; an agent read on several disks counts by its smallest zone.
+  const r = new Results(a.plates.flatMap((p) => p.measurements).filter((m) => !m.antibiotic.custom));
   const { pairs, unpaired } = combinationPairs(a);
   const phenotypes: Phenotype[] = [];
   if (enterobacterales(o)) {

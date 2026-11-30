@@ -13,7 +13,8 @@
     "validate:cv": "node --experimental-strip-types --no-warnings scripts/validate-cv.mts",
     "test:rules": "node --experimental-strip-types --no-warnings scripts/test-expert-rules.mts",
     "test:phenotypes": "node --experimental-strip-types --no-warnings scripts/test-phenotypes.mts",
-    "test:drive": "node --experimental-strip-types --no-warnings scripts/test-drive.mts"
+    "test:drive": "node --experimental-strip-types --no-warnings scripts/test-drive.mts",
+    "test:custom": "node --experimental-strip-types --no-warnings scripts/test-custom-antibiotics.mts"
   },
   "dependencies": {
     "@techstark/opencv-js": "4.10.0-release.1",

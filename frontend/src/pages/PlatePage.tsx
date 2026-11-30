@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, download, standardLabel, type Antibiogram, type Plate } from "../api";
+import { antibioticCounts, api, CUSTOM_BREAKPOINTS_LABEL, download, standardLabel, type Antibiogram, type Plate } from "../api";
+import AntibioticTags from "../components/AntibioticTags";
 import { useImageUrl } from "../components/AsyncImage";
 import CategoryBadge from "../components/CategoryBadge";
 import PhenotypesPanel from "../components/PhenotypesPanel";
@@ -42,7 +43,9 @@ export default function PlatePage() {
   if (!plate) return <div className="page"><p className="muted">Loading…</p></div>;
 
   const standard = (id: number | null | undefined) => catalog.standards.find((s) => s.id === id);
-  const standards = [...new Set(plate.measurements.map((m) => m.standard_id))].map((id) => standardLabel(standard(id)));
+  const standards = [...new Set(plate.measurements.filter((m) => !m.antibiotic.custom).map((m) => m.standard_id))].map((id) => standardLabel(standard(id)));
+  if (plate.measurements.some((m) => m.antibiotic.custom)) standards.push(CUSTOM_BREAKPOINTS_LABEL);
+  const counts = antibioticCounts(plate.measurements);
   const reinterpreted = plate.measurements.some((m) => m.original_standard_id != null);
 
   return (
@@ -84,6 +87,7 @@ export default function PlatePage() {
               {plate.measurements.map((m) => (
                 <tr key={m.id}>
                   <td>{m.antibiotic.name} <span className="muted">{m.antibiotic.disk_content}</span>
+                    <AntibioticTags m={m} count={counts.get(m.antibiotic.id)} />
                     {m.breakpoint?.case && <div className="muted small">{m.breakpoint.case}</div>}</td>
                   <td className="num">{m.diameter_mm.toFixed(1)} mm</td>
                   {qc && <td><QcCell strain={qc} measurement={m} /></td>}

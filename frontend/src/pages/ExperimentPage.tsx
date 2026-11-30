@@ -1,8 +1,9 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, bacteriaLabel, download, familyLabel, MODE, standardLabel, type Antibiogram, type AntibiogramUpdate,
+import { antibioticCounts, api, bacteriaLabel, download, familyLabel, MODE, standardLabel, type Antibiogram, type AntibiogramUpdate,
   type ExperimentDetail, type Measurement } from "../api";
 import AsyncImage from "../components/AsyncImage";
+import AntibioticTags from "../components/AntibioticTags";
 import CategoryBadge from "../components/CategoryBadge";
 import AntibiogramEditor from "../components/AntibiogramEditor";
 import ExpertRulesPanel from "../components/ExpertRulesPanel";
@@ -99,6 +100,7 @@ export default function ExperimentPage() {
       ) : exp.antibiograms.map((a) => {
         const evaluation = evaluate(a, exp.standard);
         const qc = qcStrain(a.qc_strain);
+        const counts = antibioticCounts(a.plates.flatMap((p) => p.measurements));
         return (
         <section key={a.id} className="card antibiogram">
           <div className="section-head">
@@ -139,7 +141,8 @@ export default function ExperimentPage() {
               <tbody>
                 {a.plates.flatMap((p, i) => p.measurements.map((m) => (
                   <tr key={m.id}>
-                    <td>{m.antibiotic.name} <span className="muted">{m.antibiotic.disk_content}</span></td>
+                    <td>{m.antibiotic.name} <span className="muted">{m.antibiotic.disk_content}</span>
+                      <AntibioticTags m={m} count={counts.get(m.antibiotic.id)} /></td>
                     <td>{m.antibiotic.code}</td>
                     <td>{i + 1}</td>
                     <td className="num">{m.diameter_mm.toFixed(1)} mm</td>

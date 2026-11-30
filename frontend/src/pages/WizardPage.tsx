@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  api, bacteriaLabel, categorise, CATEGORIES, categoryLabel, familyLabel, type BacteriaIn, type Breakpoint, type Circle,
-  type Identification,
+  api, bacteriaLabel, breakpointFamily, categorise, CATEGORIES, categoryLabel, familyLabel, type Antibiotic, type BacteriaIn,
+  type Breakpoint, type Circle, type Identification,
   type ExperimentDetail, type UploadResult,
 } from "../api";
+import { antibioticGroups } from "../customAntibiotics";
 import CategoryBadge from "../components/CategoryBadge";
 import { exampleBacteria, exampleFile } from "../example";
 import { clearHandoff, currentHandoff, plateSaved } from "../handoff";
@@ -66,6 +67,10 @@ export default function WizardPage() {
   // Step 3
   const [antibioticIds, setAntibioticIds] = useState<(number | null)[]>([]);
   const [idents, setIdents] = useState<Identification[]>([]);
+  // Blank disks impregnated by the lab (by disk id): chosen by hand, not identified nor learned.
+  const [blankDisks, setBlankDisks] = useState<Set<string>>(new Set());
+  const [lastBlank, setLastBlank] = useState<number | null>(null);
+  const antibioticOptions = useMemo(() => antibioticGroups(catalog.antibiotics), [catalog.antibiotics]);
   // Step 4
   const [readings, setReadings] = useState<Reading[]>([]);
   const [pxPerMm, setPxPerMm] = useState(1);
@@ -132,7 +137,12 @@ export default function WizardPage() {
 
   const toAntibiotics = () => run("Reading the antibiotic codes…", async () => {
     if (!disks.length) throw new Error("Add at least one disk");
-    const res = await api.identify(upload!.upload_id, disks, familyId && exp ? { family_id: familyId, standard_id: exp.standard.id } : undefined);
+    // Blank disks have no printed code: they are not identified.
+    const toRead = disks.filter((d) => !blankDisks.has(d.id));
+    const read = toRead.length
+      ? (await api.identify(upload!.upload_id, toRead, familyId && exp ? { family_id: familyId, standard_id: exp.standard.id } : undefined)).results
+      : [];
+    const res = { results: disks.map((d): Identification => (blankDisks.has(d.id) ? { antibiotic_id: null, score: 0 } : read[toRead.indexOf(d)])) };
     const ids = res.results.map((r) => r.antibiotic_id);
     // Keep the user's previous choices when coming back to this step.
     setAntibioticIds(ids.map((id, i) => (antibioticIds.length === disks.length && antibioticIds[i] !== null ? antibioticIds[i] : id)));
@@ -142,8 +152,7 @@ export default function WizardPage() {
 
   const toHalos = () => run("Measuring inhibition zones…", async () => {
     if (antibioticIds.some((x) => x === null)) throw new Error("Choose the antibiotic of every disk");
-    const ids = antibioticIds as number[];
-    if (new Set(ids).size !== ids.length) throw new Error("The same antibiotic is assigned to several disks");
+    const ids = antibioticIds as number[]; // the same antibiotic may be on several disks
     const res = await api.halos(upload!.upload_id, {
       disks, antibiotic_ids: ids, family_id: familyId, standard_id: exp!.standard.id, disk_mm: diskMm,
     });
@@ -169,7 +178,7 @@ export default function WizardPage() {
         antibiotic_id: antibioticIds[i]!, breakpoint_id: readings[i].breakpoint_id,
         disk: { cx: d.cx, cy: d.cy, r: d.r }, halo_r: readings[i].halo_r,
         category: readings[i].categoryOverride, microcolonies: readings[i].microcolonies,
-        interpretation: readings[i].interpretation,
+        interpretation: readings[i].interpretation, blank_disk: blankDisks.has(d.id),
       })),
     });
     if (handoff) {
@@ -293,21 +302,37 @@ export default function WizardPage() {
           />
           <aside className="panel">
             <h2>Antibiotics</h2>
-            <p className="help">The codes printed on the disks are read automatically. Check the ones marked “check” and correct any mistake: AntibiogramJ learns from your confirmed choices.</p>
+            <p className="help">The codes printed on the disks are read automatically. Check the ones marked “check” and correct any mistake: AntibiogramJ learns from your confirmed choices.
+              Mark <b>blank</b> the blank disks impregnated in your lab and choose their antibiotic (<Link to="/antibiotics">your antibiotics</Link>). The same antibiotic may be on several disks.</p>
             <div className="ab-list">
               {disks.map((d, i) => {
-                const r = idents[i];
-                const choose = (v: number | null) => setAntibioticIds((xs) => xs.map((x, j) => (j === i ? v : x)));
+                const blank = blankDisks.has(d.id);
+                const r = blank ? undefined : idents[i];
+                const choose = (v: number | null) => {
+                  setAntibioticIds((xs) => xs.map((x, j) => (j === i ? v : x)));
+                  if (blank && v !== null) setLastBlank(v);
+                };
+                const setBlank = (on: boolean) => {
+                  setBlankDisks((s) => { const n = new Set(s); if (on) n.add(d.id); else n.delete(d.id); return n; });
+                  const current = antibioticIds[i] !== null ? catalog.antibioticById.get(antibioticIds[i]!) : undefined;
+                  if (on && !current?.custom) choose(lastBlank ?? catalog.antibiotics.find((a) => a.custom)?.id ?? null);
+                  if (!on) choose(idents[i]?.antibiotic_id ?? null);
+                };
                 const auto = r && r.antibiotic_id !== null && r.antibiotic_id === antibioticIds[i];
+                const same = antibioticIds[i] !== null ? antibioticIds.flatMap((x, j) => (j !== i && x === antibioticIds[i] ? [j + 1] : [])) : [];
                 return (
                   <div key={d.id} className={`ab-row ${selected === d.id ? "sel" : ""}`} onClick={() => setSelected(d.id)}>
                     <span className="num-badge">{i + 1}</span>
                     <div className="ab-main">
                       <div className="ab-line">
-                        <AntibioticSelect value={antibioticIds[i]} onChange={choose} />
+                        <AntibioticSelect value={antibioticIds[i]} onChange={choose} options={antibioticOptions} />
+                        <label className="blank-toggle" title="Blank disk impregnated by the lab: not identified from the image" onClick={(e) => e.stopPropagation()}>
+                          <input type="checkbox" checked={blank} onChange={(e) => setBlank(e.target.checked)} /> blank
+                        </label>
                         {auto && !r.review && <span className="auto" title={r.code_read ? `Code read: ${r.code_read}` : "Recognised automatically"}>auto</span>}
                         {auto && r.review && <span className="auto review" title="Recognised by a stored template; the printed code could not be read with confidence">check</span>}
                       </div>
+                      {same.length > 0 && <div className="muted small">Same antibiotic as disk {same.join(", ")}: every reading is kept.</div>}
                       {r?.review && !!r.suggestions?.length && (
                         <div className="ab-suggest">
                           <span>Read as</span>
@@ -428,17 +453,12 @@ function StepOrganism({ exp, target, setTarget, bacteria, setBacteria, file, set
 }
 
 // ------------------------------------------------------------------ step 3
-function AntibioticSelect({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
-  const { catalog } = useSession();
-  const groups = useMemo(() => {
-    const m = new Map<string, typeof catalog.antibiotics>();
-    for (const a of catalog.antibiotics) m.set(a.drug_class, [...(m.get(a.drug_class) ?? []), a]);
-    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [catalog.antibiotics]);
+/** ``options``: antibiotics grouped by drug class, custom antibiotics first (customAntibiotics.ts antibioticGroups). */
+function AntibioticSelect({ value, onChange, options }: { value: number | null; onChange: (v: number | null) => void; options: [string, Antibiotic[]][] }) {
   return (
     <select value={value ?? ""} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
       <option value="">— choose antibiotic —</option>
-      {groups.map(([cls, abs]) => (
+      {options.map(([cls, abs]) => (
         <optgroup key={cls} label={cls}>
           {abs.map((a) => <option key={a.id} value={a.id}>{a.name} {a.disk_content}</option>)}
         </optgroup>
@@ -520,14 +540,17 @@ function HaloStep({ src, width, height, disks, antibioticIds, readings, setReadi
           {reading.breakpoints.length > 1 && (
             <label>Breakpoint
               <select value={reading.breakpoint_id ?? ""} onChange={(e) => update({ breakpoint_id: Number(e.target.value) })}>
-                {reading.breakpoints.map((x) => <option key={x.id} value={x.id}>{x.case || "General"}{x.available ? ` (S ${exp.standard.susceptible_op} ${x.susceptible}, R ${exp.standard.resistant_op} ${x.resistant})` : " (not available)"}</option>)}
+                {reading.breakpoints.map((x) => <option key={x.id} value={x.id}>{x.case || (x.custom ? breakpointFamily(x, catalog.families, exp.standard) : "General")}{x.available ? ` (S ${exp.standard.susceptible_op} ${x.susceptible}, R ${exp.standard.resistant_op} ${x.resistant})` : " (not available)"}</option>)}
               </select>
             </label>
           )}
           <p className="limits">
             {b?.available && b.susceptible !== null
-              ? <>Susceptible <b>{exp.standard.susceptible_op} {b.susceptible} mm</b> · Resistant <b>{exp.standard.resistant_op} {b.resistant} mm</b>{b.case && <span className="muted"> · {b.case}</span>}</>
-              : <span className="muted">No zone-diameter breakpoint in {exp.standard.name} {exp.standard.version} for this organism.</span>}
+              ? <>Susceptible <b>{exp.standard.susceptible_op} {b.susceptible} mm</b> · Resistant <b>{exp.standard.resistant_op} {b.resistant} mm</b>{b.case && <span className="muted"> · {b.case}</span>}
+                {b.custom && <span className="tag tag-warn" title={`Breakpoints defined in your lab (${breakpointFamily(b, catalog.families, exp.standard)}), applied with the S/R rules of ${exp.standard.name} ${exp.standard.version}`}>custom breakpoints</span>}</>
+              : catalog.antibioticById.get(antibioticIds[idx])?.custom
+                ? <span className="muted">No breakpoint of your lab for this organism (custom antibiotic).</span>
+                : <span className="muted">No zone-diameter breakpoint in {exp.standard.name} {exp.standard.version} for this organism.</span>}
           </p>
           {b?.comments && <details><summary>Breakpoint notes</summary><p className="small">{b.comments}</p></details>}
           {qc && (

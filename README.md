@@ -35,6 +35,7 @@ It comes in two flavours built from the same React frontend:
 | Expert-rules system (stub: intrinsic resistance, exceptional phenotypes, interpretive rules) | **EUCAST expert system** and **resistance phenotypes** (ESBL, AmpC, carbapenemases MBL/KPC/OXA-48-like, MRSA) with combination disks (see below) |
 | – | **Quality control** with the EUCAST QC strains (QC Tables v 16.0) and **photo quality checks** (see below) |
 | – | **Reinterpretation** of an experiment with another standard or version, keeping the original results (see below) |
+| – | **Custom antibiotics** with breakpoints of the lab (manual or Excel import), **blank disks**, and the same antibiotic on several disks (see below) |
 | Desktop only | **Phones and tablets**: touch editing (pinch-zoom, larger handles), camera capture, compact layout; the browser version installs as an app (PWA) and works offline |
 | – | Browser version: optional **Google Drive** backups and a **phone → computer** flow (Capture on the phone, Inbox on the computer); local multi-photo import queue |
 
@@ -119,6 +120,19 @@ carried over: they were decided with the other breakpoints. The breakpoint of th
 only") is used when the new standard has it, otherwise the first one; antibiotics or organism groups without a
 zone-diameter breakpoint in the new standard become **Not available** (the experiment page says how many).
 Antibiotics listed under another drug class in each standard (same name and disk) are matched.
+
+### Custom antibiotics, blank disks and repeated antibiotics
+
+The **Antibiotics** page keeps antibiotics defined by the user (name, code, disk content, class) with zone-diameter
+breakpoints of the lab, for all bacteria families or per family, entered by hand or imported from an Excel template
+(`frontend/src/customAntibiotics.ts`). They are categorised with the S/R operators of the experiment's standard and
+labelled *Custom breakpoints (lab-defined, not EUCAST/CLSI)*; the expert rules, phenotypes and QC ranges ignore them.
+Their ids (and those of their breakpoints) start at 1 000 000 so they never clash with the catalogue: per user in the
+server (`/api/custom-antibiotics`), in IndexedDB in the browser version (included in backups and Drive copies, which
+remain readable by older versions when they have no custom antibiotics). In step 4 a disk can be marked as a **blank
+disk** (impregnated by the lab): it is not identified nor learned as a template. The same antibiotic may be on several
+disks: every reading is kept, the rules use the most resistant one and warn about discordant readings. Details in
+[docs/custom-antibiotics.md](docs/custom-antibiotics.md).
 
 ### Expert system
 

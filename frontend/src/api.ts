@@ -9,10 +9,30 @@ export interface Standard {
   susceptible_op: ">=" | ">"; resistant_op: "<" | "<="; is_default: boolean;
 }
 export interface Family { id: number; name: string }
-export interface Antibiotic { id: number; name: string; drug_class: string; disk_content: string; code: string }
+export interface Antibiotic {
+  id: number; name: string; drug_class: string; disk_content: string; code: string;
+  /** Defined by the user (custom antibiotic, ids from CUSTOM_ID_BASE) with breakpoints of the lab. */
+  custom?: boolean;
+}
 export interface Breakpoint {
-  id: number; standard_id: number; family_id: number; antibiotic_id: number; case: string;
+  /** standard_id null: breakpoint of a custom antibiotic, applied with the S/R operators of the experiment's
+   *  standard; family_id null: custom breakpoint for all bacteria families. */
+  id: number; standard_id: number | null; family_id: number | null; antibiotic_id: number; case: string;
   available: boolean; susceptible: number | null; resistant: number | null; comments: string;
+  custom?: boolean;
+}
+
+/** First id of the antibiotics and breakpoints defined by users (catalogue ids are below; same as the backend). */
+export const CUSTOM_ID_BASE = 1_000_000;
+
+export interface CustomBreakpointIn { family_id: number | null; susceptible: number | null; resistant: number | null; comments: string }
+export interface CustomAntibioticIn {
+  name: string; code: string; disk_content: string; drug_class: string; breakpoints: CustomBreakpointIn[];
+}
+export interface CustomAntibiotic extends Antibiotic {
+  breakpoints: Breakpoint[];
+  /** Measurements that use it (it cannot be deleted while used). */
+  measurements: number;
 }
 export interface Circle { cx: number; cy: number; r: number }
 
@@ -20,6 +40,8 @@ export interface Measurement {
   id: number; antibiotic: Antibiotic; breakpoint: Breakpoint | null; standard_id: number;
   disk_cx: number; disk_cy: number; disk_r: number; halo_r: number; diameter_mm: number;
   category: string; microcolonies: boolean; interpretation: string;
+  /** Blank disk impregnated by the lab with the antibiotic (chosen by hand, not identified). */
+  blank_disk?: boolean;
   /** Set on the measurements of a reinterpretation: the first interpretation (standard, category, set by hand). */
   original_standard_id?: number | null; original_category?: string | null; original_overridden?: boolean | null;
 }
@@ -64,7 +86,7 @@ export interface AntibiogramUpdate {
 }
 export interface MeasurementIn {
   antibiotic_id: number; breakpoint_id: number | null; disk: Circle; halo_r: number;
-  category: string | null; microcolonies: boolean; interpretation: string;
+  category: string | null; microcolonies: boolean; interpretation: string; blank_disk?: boolean;
 }
 
 export class ApiError extends Error {
@@ -94,6 +116,14 @@ export interface Api {
   standards(): Promise<Standard[]>;
   families(): Promise<Family[]>;
   antibiotics(): Promise<Antibiotic[]>;
+
+  /** Antibiotics defined by the user with their own breakpoints (see pages/AntibioticsPage.tsx). */
+  customAntibiotics(): Promise<CustomAntibiotic[]>;
+  createCustomAntibiotic(data: CustomAntibioticIn): Promise<CustomAntibiotic>;
+  updateCustomAntibiotic(id: number, data: CustomAntibioticIn): Promise<CustomAntibiotic>;
+  deleteCustomAntibiotic(id: number): Promise<void>;
+  /** Creates them, or updates those with the same name and disk content. */
+  importCustomAntibiotics(items: CustomAntibioticIn[]): Promise<{ created: number; updated: number }>;
 
   experiments(): Promise<ExperimentSummary[]>;
   experiment(id: number): Promise<ExperimentDetail>;
@@ -184,6 +214,27 @@ export function familyLabel(name: string, standard: Pick<Standard, "valid_from">
 
 export function standardLabel(standard: Pick<Standard, "name" | "version"> | null | undefined): string {
   return standard ? `${standard.name} ${standard.version}` : "unknown standard";
+}
+
+export const CUSTOM_BREAKPOINTS_LABEL = "Custom breakpoints (lab-defined, not EUCAST/CLSI)";
+
+/** Where the interpretation of a result comes from: the standard, or the lab's breakpoints of a custom antibiotic. */
+export function interpretationSource(m: Pick<Measurement, "antibiotic">, standard: Pick<Standard, "name" | "version"> | null | undefined): string {
+  return m.antibiotic.custom ? CUSTOM_BREAKPOINTS_LABEL : standardLabel(standard);
+}
+
+/** "Enterobacterales" or "All families" for the breakpoints of custom antibiotics. */
+export function breakpointFamily(b: Pick<Breakpoint, "family_id">, families: Family[], standard: Pick<Standard, "valid_from"> | null | undefined): string {
+  if (b.family_id === null) return "All families";
+  const f = families.find((x) => x.id === b.family_id);
+  return f ? familyLabel(f.name, standard) : `Family ${b.family_id}`;
+}
+
+/** How many measurements of each antibiotic there are (the same antibiotic may be on several disks). */
+export function antibioticCounts(measurements: Pick<Measurement, "antibiotic">[]): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const m of measurements) counts.set(m.antibiotic.id, (counts.get(m.antibiotic.id) ?? 0) + 1);
+  return counts;
 }
 
 /** The breakpoint of the same case (e.g. "Uncomplicated UTI") as before, otherwise the first one. */

@@ -11,6 +11,8 @@ export interface Catalog {
 export interface Session {
   user: User;
   catalog: Catalog;
+  /** Loads the antibiotics again (after the custom antibiotics change). */
+  reloadCatalog: () => Promise<void>;
   logout: () => void;
 }
 

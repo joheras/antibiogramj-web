@@ -10,10 +10,10 @@ import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .models import Antibiotic, Breakpoint, Family, Standard
+from .models import CUSTOM_ID_BASE, Antibiotic, Breakpoint, Family, Standard
 
 SUSCEPTIBLE = "Susceptible"
 INTERMEDIATE = "Intermediate"
@@ -62,6 +62,15 @@ def _number(value: str) -> float | None:
         return None
 
 
+def next_catalog_id(db: Session, model) -> int:
+    """Next id of a catalogue row: explicit, below CUSTOM_ID_BASE, whatever custom rows the table holds."""
+    return (db.scalar(select(func.max(model.id)).where(model.id < CUSTOM_ID_BASE)) or 0) + 1
+
+
+def next_custom_id(db: Session, model) -> int:
+    return max(CUSTOM_ID_BASE, (db.scalar(select(func.max(model.id))) or 0) + 1)
+
+
 def standard_key(path: Path) -> tuple[str, str]:
     """(name, version) of an AntibiogramJXML file."""
     meta = ET.parse(path).getroot().find("metadata")
@@ -99,7 +108,9 @@ def load_standard(db: Session, path: Path, is_default: bool = False,
         db.flush()
 
     families = {f.name: f for f in db.scalars(select(Family))}
-    antibiotics = {(a.name, a.drug_class, a.disk_content): a for a in db.scalars(select(Antibiotic))}
+    antibiotics = {(a.name, a.drug_class, a.disk_content): a
+                   for a in db.scalars(select(Antibiotic).where(Antibiotic.owner_id.is_(None)))}
+    next_antibiotic, next_breakpoint = next_catalog_id(db, Antibiotic), next_catalog_id(db, Breakpoint)
 
     for fbp in root.iter("familyBreakPoint"):
         family_name = _text(fbp, "bacteriaFamily").strip()
@@ -121,10 +132,11 @@ def load_standard(db: Session, path: Path, is_default: bool = False,
             antibiotic = antibiotics.get(key)
             if antibiotic is None:
                 antibiotic = antibiotics[key] = Antibiotic(
-                    name=key[0], drug_class=key[1], disk_content=key[2], code=default_code(key[0], key[2]),
+                    id=next_antibiotic, name=key[0], drug_class=key[1], disk_content=key[2], code=default_code(key[0], key[2]),
                     legacy_id=legacy_ids.get(raw_key) if legacy_ids is not None else None)
                 db.add(antibiotic)
                 db.flush()
+                next_antibiotic += 1
             if already_loaded:
                 continue
             available = _text(bp, "available").strip() != "false"
@@ -132,9 +144,10 @@ def load_standard(db: Session, path: Path, is_default: bool = False,
             r_value = _number(_text(bp, "resistant")) if available else None
             if s_value is None or r_value is None:
                 s_value = r_value = None
-            db.add(Breakpoint(standard_id=standard.id, family_id=family.id, antibiotic_id=antibiotic.id,
+            db.add(Breakpoint(id=next_breakpoint, standard_id=standard.id, family_id=family.id, antibiotic_id=antibiotic.id,
                               case=_text(bp, "case").strip(), available=available, susceptible=s_value,
                               resistant=r_value, comments=" ".join(_text(bp, "comments").split())))
+            next_breakpoint += 1
     db.flush()
     return standard
 
@@ -145,12 +158,13 @@ def load_supplementary_disks(db: Session, path: Path) -> list[Antibiotic]:
     They have no breakpoints (their measurements are "Not available"); idempotent: existing rows are kept.
     """
     data = json.loads(path.read_text(encoding="utf-8"))
-    existing = {(a.name, a.drug_class, a.disk_content): a for a in db.scalars(select(Antibiotic))}
+    existing = {(a.name, a.drug_class, a.disk_content): a
+                for a in db.scalars(select(Antibiotic).where(Antibiotic.owner_id.is_(None)))}
     added = []
     for disk in data["disks"]:
         key = (disk["name"], data["drug_class"], disk["disk_content"])
         if key not in existing:
-            antibiotic = existing[key] = Antibiotic(name=key[0], drug_class=key[1], disk_content=key[2], code=disk["code"])
+            antibiotic = existing[key] = Antibiotic(id=next_catalog_id(db, Antibiotic), name=key[0], drug_class=key[1], disk_content=key[2], code=disk["code"])
             db.add(antibiotic)
             db.flush()
             added.append(antibiotic)
@@ -181,6 +195,18 @@ def family_label(name: str, standard: Standard | None) -> str:
         for old, new in _RENAMED_FAMILIES:
             name = name.replace(old, new)
     return name
+
+
+def breakpoint_candidates(db: Session, standard_id: int, family_id: int, antibiotic: Antibiotic) -> list[Breakpoint]:
+    """Breakpoints that apply to an antibiotic for a standard and a bacteria family. Those of a custom antibiotic
+    do not depend on the standard: the one of the family first, then the one for all families."""
+    if antibiotic.owner_id is None:
+        return list(db.scalars(select(Breakpoint).where(
+            Breakpoint.standard_id == standard_id, Breakpoint.family_id == family_id,
+            Breakpoint.antibiotic_id == antibiotic.id).order_by(Breakpoint.id)))
+    rows = db.scalars(select(Breakpoint).where(
+        Breakpoint.antibiotic_id == antibiotic.id, or_(Breakpoint.family_id == family_id, Breakpoint.family_id.is_(None))))
+    return sorted(rows, key=lambda b: (b.family_id is None, b.id))
 
 
 def pick_breakpoint(candidates: list[Breakpoint], case: str | None) -> Breakpoint | None:

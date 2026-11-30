@@ -1,7 +1,10 @@
 // Excel export of an experiment, built in the browser in both flavours (it includes the expert system,
 // which runs in the browser). Same layout as the desktop application (workspace/utils/ExcelGeneration.java):
 // a summary sheet with one row per measurement, then one sheet per antibiogram.
-import { categoryLabel, familyLabel, standardLabel, type Download, type ExperimentDetail, type Measurement, type Standard } from "./api";
+import {
+  breakpointFamily, categoryLabel, CUSTOM_BREAKPOINTS_LABEL, familyLabel, standardLabel, type Antibiotic, type Download,
+  type CustomAntibiotic, type ExperimentDetail, type Family, type Measurement, type Standard,
+} from "./api";
 import { CATEGORY_NAME, evaluate, EXPERT_SYSTEM_SOURCES, SUPPLEMENTARY_TESTS } from "./expertRules";
 import { detectPhenotypes, PHENOTYPE_SOURCES, STAGE_LABEL, STATUS_LABEL as PHENOTYPE_STATUS, type PhenotypeStatus } from "./phenotypes";
 import { QC_SOURCE, qcResult, qcStrain, rangeLabel, STATUS_LABEL, type QcStrain } from "./qc";
@@ -15,8 +18,16 @@ function qcCells(strain: QcStrain | undefined, m: Measurement): Cell[] {
   return [strain.id, range ? rangeLabel(range) : "", range?.target ?? range?.expected_category ?? "", result];
 }
 
-/** ``standards``: the catalogue, to name the standard of each result (a reinterpretation keeps the original one). */
-export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []): Sheet[] {
+/** "Fosfomycin 200 [custom breakpoints, blank disk]" */
+const diskName = (m: Measurement) => {
+  const tags = [m.antibiotic.custom && "custom breakpoints", m.blank_disk && "blank disk"].filter(Boolean);
+  return `${m.antibiotic.name} ${m.antibiotic.disk_content}${tags.length ? ` [${tags.join(", ")}]` : ""}`;
+};
+
+/** ``standards``: the catalogue, to name the standard of each result (a reinterpretation keeps the original one).
+ *  ``custom``: definitions of the custom antibiotics (their breakpoints are listed in a sheet of their own);
+ *  ``families``: to name the families of those breakpoints. */
+export function experimentSheets(e: ExperimentDetail, standards: Standard[] = [], custom: CustomAntibiotic[] = [], families: Family[] = []): Sheet[] {
   const style: Record<string, "S" | "I" | "R"> = { Susceptible: "S", Intermediate: "I", Resistant: "R" };
   const cat = (c: string, std: Standard | undefined = e.standard): Cell => (style[c] ? { v: categoryLabel(c, std), s: style[c] } : c);
   const standard = (id: number | null | undefined) => (id === e.standard.id ? e.standard : standards.find((s) => s.id === id));
@@ -28,6 +39,8 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
     return [standardLabel(std), typeof c === "object" && c !== null ? { ...c, v: `${c.v} (set manually)` } : `${c} (set manually)`];
   };
   const h = (...xs: string[]): Cell[] => xs.map((v) => ({ v, s: "header" as const }));
+  /** The standard of a result, or the lab's breakpoints of a custom antibiotic. */
+  const source = (m: Measurement) => (m.antibiotic.custom ? CUSTOM_BREAKPOINTS_LABEL : standardLabel(standard(m.standard_id)));
   const summary: Cell[][] = [
     ["Experiment", e.name], ["Standard", standardLabel(e.standard)], ["Comments", e.comments],
     ["QC ranges", e.antibiograms.some((a) => qcStrain(a.qc_strain)) ? QC_SOURCE : "No QC strains in this experiment"],
@@ -35,7 +48,7 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
     h("Antibiogram", "Family", "Genus", "Species", "Strain", "Sample", "Plate", "Antibiotic", "Code", "Disk content",
       "Diameter (mm)", "Category", "Reported (expert rules)", "Microcolonies", "Interpretation", "Breakpoint case",
       "S limit (mm)", "R limit (mm)", "QC strain", "QC range (mm)", "QC target", "QC result", "Standard",
-      "Original standard", "Original category"),
+      "Original standard", "Original category", "Blank disk"),
   ];
   const sheets: Sheet[] = [{ name: "Summary", rows: summary }];
   const phenotypeStyle: Record<PhenotypeStatus, "S" | "I" | "R"> = { positive: "R", "screen-positive": "I", indeterminate: "I", negative: "S" };
@@ -66,9 +79,9 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
         summary.push([a.id, familyLabel(a.family.name, e.standard), a.genus, a.species, a.strain, a.sample, p.id, m.antibiotic.name, m.antibiotic.code,
           m.antibiotic.disk_content, m.diameter_mm, cat(m.category), reported(m), m.microcolonies ? "Yes" : "No", m.interpretation,
           m.breakpoint?.case ?? "", m.breakpoint?.susceptible ?? null, m.breakpoint?.resistant ?? null, ...qcCells(qc, m),
-          standardLabel(standard(m.standard_id)), ...original(m)]);
-        rows.push([`${m.antibiotic.name} ${m.antibiotic.disk_content}`, cat(m.category), reported(m), m.microcolonies ? "Yes" : "No",
-          m.interpretation, m.diameter_mm, p.id, ...(qc ? qcCells(qc, m).slice(1) : []), standardLabel(standard(m.standard_id)),
+          source(m), ...original(m), m.blank_disk ? "Yes" : "No"]);
+        rows.push([diskName(m), cat(m.category), reported(m), m.microcolonies ? "Yes" : "No",
+          m.interpretation, m.diameter_mm, p.id, ...(qc ? qcCells(qc, m).slice(1) : []), source(m),
           ...original(m)]);
       }
     }
@@ -101,10 +114,29 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
     sheets.push({ name: `Antibiogram ${i + 1}`, rows });
   });
   if (phenotypeRows.length > 3) sheets.push({ name: "Phenotypes", rows: phenotypeRows });
+
+  const used = new Map<number, Antibiotic>();
+  for (const a of e.antibiograms) for (const p of a.plates) for (const m of p.measurements) if (m.antibiotic.custom) used.set(m.antibiotic.id, m.antibiotic);
+  if (used.size) {
+    const std = e.standard;
+    const rows: Cell[][] = [
+      [`Breakpoints defined by the laboratory, applied with the S/R rules of ${standardLabel(std)} (S ${std.susceptible_op} S breakpoint, ` +
+        `R ${std.resistant_op} R breakpoint). They are not EUCAST or CLSI breakpoints.`],
+      h("Antibiotic", "Code", "Disk content", "Drug class", "Family", "S breakpoint (mm)", "R breakpoint (mm)", "Comments"),
+    ];
+    for (const a of [...used.values()].sort((x, y) => x.name.localeCompare(y.name) || x.disk_content.localeCompare(y.disk_content))) {
+      const def = custom.find((c) => c.id === a.id);
+      const bps = def ? [...def.breakpoints].sort((x, y) => Number(x.family_id === null) - Number(y.family_id === null)) : [];
+      if (!bps.length) rows.push([a.name, a.code, a.disk_content, a.drug_class, "", null, null, def ? "No breakpoints" : "Definition not available"]);
+      for (const b of bps) rows.push([a.name, a.code, a.disk_content, a.drug_class, breakpointFamily(b, families, std), b.susceptible, b.resistant, b.comments]);
+    }
+    sheets.push({ name: "Custom antibiotics", rows });
+  }
   return sheets;
 }
 
-export function experimentWorkbook(e: ExperimentDetail, name: string, standards: Standard[] = []): Download {
-  const blob = workbook(experimentSheets(e, standards));
+export function experimentWorkbook(e: ExperimentDetail, name: string, standards: Standard[] = [], custom: CustomAntibiotic[] = [],
+  families: Family[] = []): Download {
+  const blob = workbook(experimentSheets(e, standards, custom, families));
   return { url: URL.createObjectURL(blob), filename: `${name.replace(/[^\w-]+/g, "_") || "experiment"}.xlsx` };
 }

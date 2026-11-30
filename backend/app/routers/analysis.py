@@ -24,10 +24,11 @@ from ..cv import processing as cvp
 from ..cv import quality
 from ..db import get_db
 from ..identify import identify_disks
-from ..models import Antibiotic, Breakpoint, Family, Standard, Upload, User
+from ..models import Antibiotic, Family, Standard, Upload, User
 from ..schemas import (BreakpointOut, CircleIO, DisksOut, HaloResult, HalosIn, HalosOut, IdentifyIn,
                        IdentifyOut, ProcessIn, ProcessOut, UploadOut)
-from ..standards import categorise
+from ..standards import breakpoint_candidates, categorise
+from .custom import visible_antibiotics
 
 router = APIRouter(prefix="/api/analysis", tags=["analysis"])
 
@@ -138,8 +139,10 @@ def halos(upload_id: str, body: HalosIn, db: Session = Depends(get_db), user: Us
     standard = db.get(Standard, body.standard_id)
     if standard is None or db.get(Family, body.family_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown standard or bacteria family")
-    found = set(db.scalars(select(Antibiotic.id).where(Antibiotic.id.in_(body.antibiotic_ids))))
-    if found != set(body.antibiotic_ids):
+    # The same antibiotic may be on several disks.
+    antibiotics = {a.id: a for a in db.scalars(select(Antibiotic).where(
+        Antibiotic.id.in_(body.antibiotic_ids), visible_antibiotics(user)))}
+    if set(antibiotics) != set(body.antibiotic_ids):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown antibiotic")
 
     scale = px_per_mm(body.disks, body.disk_mm)
@@ -148,9 +151,7 @@ def halos(upload_id: str, body: HalosIn, db: Session = Depends(get_db), user: Us
     results = []
     for disk, antibiotic_id in zip(body.disks, body.antibiotic_ids):
         halo = cvp.detect_halo(brightness, cvp.Circle(disk.cx, disk.cy, disk.r), global_mean)
-        candidates = db.scalars(select(Breakpoint).where(
-            Breakpoint.standard_id == standard.id, Breakpoint.family_id == body.family_id,
-            Breakpoint.antibiotic_id == antibiotic_id).order_by(Breakpoint.id)).all()
+        candidates = breakpoint_candidates(db, standard.id, body.family_id, antibiotics[antibiotic_id])
         chosen = candidates[0] if candidates else None
         diameter = diameter_mm(halo.r, scale)
         results.append(HaloResult(halo_r=round(halo.r, 2), diameter_mm=diameter,

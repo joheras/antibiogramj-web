@@ -2,10 +2,11 @@
 // Worker with OpenCV.js. Mirrors backend/app/routers/*.py; nothing leaves the browser.
 
 import {
-  ApiError, categorise, CATEGORIES, pickBreakpoint, standardLabel, type Antibiogram, type Antibiotic, type Api, type Breakpoint,
-  type Circle, type Download, type ExperimentDetail, type ExperimentSummary, type Family, type HaloResult, type Identification,
-  type Plate, type Standard, type User,
+  ApiError, categorise, CATEGORIES, CUSTOM_ID_BASE, pickBreakpoint, standardLabel, type Antibiogram, type Antibiotic, type Api,
+  type Breakpoint, type Circle, type CustomAntibiotic, type CustomAntibioticIn, type Download, type ExperimentDetail,
+  type ExperimentSummary, type Family, type HaloResult, type Identification, type Plate, type Standard, type User,
 } from "../api";
+import { cleanCustomAntibiotic, customKey } from "../customAntibiotics";
 import catalogJson from "./catalog.json";
 import * as db from "./db";
 import type { LexiconEntry } from "./ocr";
@@ -33,8 +34,103 @@ const OCR_AUTO_ACCEPT = -2; // as settings.ocr_auto_accept in the backend
 const LOCAL_USER: User = { id: 0, email: "", name: "Local workspace", lab: "", city: "", country: "" };
 
 function breakpointsFor(standardId: number, familyId: number, antibioticId: number): Breakpoint[] {
+  const custom = customById.get(antibioticId);
+  if (custom) { // lab-defined, whatever the standard: the breakpoint of the family first, then the one for all families
+    return custom.breakpoints.filter((b) => b.family_id === familyId || b.family_id === null)
+      .sort((x, y) => Number(x.family_id === null) - Number(y.family_id === null) || x.id - y.id);
+  }
   return catalog.breakpoints.filter((b) => b.standard_id === standardId && b.family_id === familyId && b.antibiotic_id === antibioticId);
 }
+
+// ---------------------------------------------------------- custom antibiotics
+// Defined by the user, stored in IndexedDB with ids from CUSTOM_ID_BASE (antibiotics and their breakpoints), so
+// they can never clash with the catalogue. They are added to antibioticById / breakpointById once loaded.
+interface CustomAntibioticRec extends Antibiotic {
+  custom: true; breakpoints: Breakpoint[];
+  /** Stable identity across browsers (backups, Google Drive). */
+  uid: string;
+}
+const customById = new Map<number, CustomAntibioticRec>();
+let customReady: Promise<void> | null = null;
+
+/** Loads the custom antibiotics into the lookup maps (again after ``forgetCustom``). */
+function ensureCustom(): Promise<void> {
+  customReady ??= db.getAll<CustomAntibioticRec>("custom_antibiotics").then((recs) => {
+    for (const id of customById.keys()) antibioticById.delete(id);
+    for (const c of customById.values()) for (const b of c.breakpoints) breakpointById.delete(b.id);
+    customById.clear();
+    for (const c of recs) {
+      customById.set(c.id, c);
+      antibioticById.set(c.id, toAntibiotic(c));
+      for (const b of c.breakpoints) breakpointById.set(b.id, b);
+    }
+  }).catch((e) => { customReady = null; throw e; });
+  return customReady;
+}
+const forgetCustom = () => { customReady = null; };
+
+const toAntibiotic = ({ id, name, drug_class, disk_content, code }: CustomAntibioticRec): Antibiotic =>
+  ({ id, name, drug_class, disk_content, code, custom: true });
+
+/** An antibiotic that is no longer defined (only possible with damaged data). */
+const unknownAntibiotic = (id: number): Antibiotic => ({ id, name: `Unknown antibiotic ${id}`, drug_class: "", disk_content: "", code: "?", custom: id >= CUSTOM_ID_BASE });
+
+/** Next free custom id (antibiotics, or breakpoints) after the given records. */
+function nextCustomIds(recs: CustomAntibioticRec[]) {
+  let antibiotic = Math.max(CUSTOM_ID_BASE - 1, ...recs.map((c) => c.id));
+  let breakpoint = Math.max(CUSTOM_ID_BASE - 1, ...recs.flatMap((c) => c.breakpoints.map((b) => b.id)));
+  return { antibiotic: () => ++antibiotic, breakpoint: () => ++breakpoint };
+}
+
+/** The record of ``data`` (validated); the breakpoints of the families it already had keep their ids. */
+function customRec(data: CustomAntibioticIn, id: number, uid: string, previous: Breakpoint[], nextBreakpoint: () => number): CustomAntibioticRec {
+  const d = cleanCustomAntibiotic(data);
+  if (d.breakpoints.some((b) => b.family_id !== null && !familyById.has(b.family_id))) throw invalid("Unknown bacteria family");
+  return {
+    id, uid, custom: true, name: d.name, code: d.code, disk_content: d.disk_content, drug_class: d.drug_class,
+    breakpoints: d.breakpoints.map((b) => ({
+      id: previous.find((p) => p.family_id === b.family_id)?.id ?? nextBreakpoint(), standard_id: null, family_id: b.family_id,
+      antibiotic_id: id, case: "", available: b.susceptible !== null, susceptible: b.susceptible, resistant: b.resistant,
+      comments: b.comments, custom: true,
+    })),
+  };
+}
+
+function checkClash(rec: CustomAntibioticRec, others: CustomAntibioticRec[]) {
+  const same = (a: Antibiotic) => a.name.toLowerCase() === rec.name.toLowerCase() && a.drug_class.toLowerCase() === rec.drug_class.toLowerCase()
+    && a.disk_content === rec.disk_content;
+  if (others.some((o) => o.id !== rec.id && same(o))) throw new ApiError(409, `You already have an antibiotic ${rec.name} ${rec.disk_content} in ${rec.drug_class}`);
+}
+
+/** Puts the records and, for breakpoints that disappeared, leaves their measurements without breakpoint (category kept). */
+async function saveCustom(recs: CustomAntibioticRec[], before: CustomAntibioticRec[]) {
+  const kept = new Set(recs.flatMap((c) => c.breakpoints.map((b) => b.id)));
+  const removed = new Set(before.flatMap((c) => c.breakpoints.map((b) => b.id)).filter((id) => !kept.has(id)));
+  await db.write(["custom_antibiotics", "plates"], async (tx) => {
+    for (const rec of recs) await db.put(tx, "custom_antibiotics", rec);
+    if (!removed.size) return;
+    for (const p of await new Promise<PlateRec[]>((resolve, reject) => {
+      const req = tx.objectStore("plates").getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    })) {
+      if (!p.measurements.some((m) => m.breakpoint_id !== null && removed.has(m.breakpoint_id))) continue;
+      await db.put(tx, "plates", { ...p, measurements: p.measurements.map((m) =>
+        (m.breakpoint_id !== null && removed.has(m.breakpoint_id) ? { ...m, breakpoint_id: null } : m)) });
+    }
+  });
+  forgetCustom();
+}
+
+async function customUses(): Promise<Map<number, number>> {
+  const uses = new Map<number, number>();
+  for (const p of await db.getAll<PlateRec>("plates")) {
+    for (const m of p.measurements) if (customById.has(m.antibiotic_id)) uses.set(m.antibiotic_id, (uses.get(m.antibiotic_id) ?? 0) + 1);
+  }
+  return uses;
+}
+
+const customOut = (c: CustomAntibioticRec, uses: number): CustomAntibiotic => ({ ...toAntibiotic(c), breakpoints: c.breakpoints, measurements: uses });
 
 const pxPerMm = (disks: Circle[], diskMm: number) => disks.reduce((s, d) => s + 2 * d.r, 0) / disks.length / diskMm;
 const diameterMm = (haloR: number, scale: number) => Math.round((20 * haloR) / scale) / 10;
@@ -69,6 +165,7 @@ function cleanTests(tests: Record<string, string>): Record<string, string> {
 interface MeasurementRec {
   antibiotic_id: number; breakpoint_id: number | null; standard_id: number; disk_cx: number; disk_cy: number;
   disk_r: number; halo_r: number; diameter_mm: number; category: string; microcolonies: boolean; interpretation: string;
+  blank_disk?: boolean; // added with custom antibiotics
   // Only in reinterpretations: the first interpretation of the measurement (see Measurement in ../api.ts).
   original_standard_id?: number | null; original_category?: string | null; original_overridden?: boolean | null;
 }
@@ -83,17 +180,18 @@ function toPlate(p: PlateRec): Plate {
   return {
     ...rest,
     measurements: p.measurements.map((m, i) => ({
-      id: p.id * 1000 + i, antibiotic: antibioticById.get(m.antibiotic_id)!,
+      id: p.id * 1000 + i, antibiotic: antibioticById.get(m.antibiotic_id) ?? unknownAntibiotic(m.antibiotic_id),
       breakpoint: m.breakpoint_id !== null ? breakpointById.get(m.breakpoint_id) ?? null : null,
       standard_id: m.standard_id, disk_cx: m.disk_cx, disk_cy: m.disk_cy, disk_r: m.disk_r, halo_r: m.halo_r,
       diameter_mm: m.diameter_mm, category: m.category, microcolonies: m.microcolonies, interpretation: m.interpretation,
-      original_standard_id: m.original_standard_id ?? null, original_category: m.original_category ?? null,
+      blank_disk: !!m.blank_disk, original_standard_id: m.original_standard_id ?? null, original_category: m.original_category ?? null,
       original_overridden: m.original_overridden ?? null,
     })),
   };
 }
 
 async function experimentDetail(id: number): Promise<ExperimentDetail> {
+  await ensureCustom();
   const e = await db.get<ExperimentRec>("experiments", id);
   if (!e) throw notFound();
   const antibiograms = await db.getAll<AntibiogramRec>("antibiograms", "experiment_id", id);
@@ -115,17 +213,14 @@ for (const a of [...catalog.antibiotics].sort((x, y) => x.id - y.id)) {
 
 /** The measurements of a plate categorised with another standard (same as backend reinterpret_experiment). */
 function reinterpretPlate(p: PlateRec, familyId: number, standard: Standard): { measurements: MeasurementRec[]; annotations: Annotation[] } {
-  const used = new Set(p.measurements.map((m) => m.antibiotic_id));
   const measurements: MeasurementRec[] = [], annotations: Annotation[] = [];
   for (const m of p.measurements) {
-    const antibiotic = antibioticById.get(m.antibiotic_id)!;
+    const antibiotic = antibioticById.get(m.antibiotic_id) ?? unknownAntibiotic(m.antibiotic_id);
     let antibioticId = m.antibiotic_id, candidates = breakpointsFor(standard.id, familyId, antibioticId);
-    if (!candidates.length) {
+    if (!candidates.length && !antibiotic.custom) {
       for (const other of sameDisk.get(`${antibiotic.name.toLowerCase()}|${antibiotic.disk_content}`) ?? []) {
-        const found = used.has(other) ? [] : breakpointsFor(standard.id, familyId, other);
+        const found = breakpointsFor(standard.id, familyId, other);
         if (found.length) {
-          used.delete(antibioticId);
-          used.add(other);
           antibioticId = other;
           candidates = found;
           break;
@@ -133,7 +228,8 @@ function reinterpretPlate(p: PlateRec, familyId: number, standard: Standard): { 
       }
     }
     const previous = m.breakpoint_id !== null ? breakpointById.get(m.breakpoint_id) ?? null : null;
-    const bp = pickBreakpoint(candidates, previous?.case);
+    // A custom antibiotic keeps its breakpoint (lab-defined), applied with the operators of the new standard.
+    const bp = (antibiotic.custom && candidates.find((b) => b.id === m.breakpoint_id)) || pickBreakpoint(candidates, previous?.case);
     const category = categorise(m.diameter_mm, bp, standard);
     const firstStandard = standardById.get(m.standard_id);
     const original = m.original_standard_id != null
@@ -259,6 +355,8 @@ interface Backup {
   format: "antibiogramj-backup"; version: 1; exported_at: string;
   experiments: ExperimentRec[]; antibiograms: AntibiogramRec[]; plates: PlateRec[]; templates: TemplateRec[];
   blobs: Record<string, string>; // data URLs
+  /** Custom antibiotics used by the plates (all of them in a full backup). Absent in older backups. */
+  custom_antibiotics?: CustomAntibioticRec[];
 }
 
 const toDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
@@ -282,7 +380,77 @@ export const localApi: Api = {
 
   standards: async () => [...catalog.standards].sort((a, b) => Number(b.is_default) - Number(a.is_default)),
   families: async () => [...catalog.families].sort((a, b) => a.name.localeCompare(b.name)),
-  antibiotics: async () => [...catalog.antibiotics].sort((a, b) => a.name.localeCompare(b.name) || a.disk_content.localeCompare(b.disk_content)),
+  async antibiotics() {
+    await ensureCustom();
+    return [...catalog.antibiotics, ...[...customById.values()].map(toAntibiotic)]
+      .sort((a, b) => a.name.localeCompare(b.name) || a.disk_content.localeCompare(b.disk_content));
+  },
+
+  async customAntibiotics() {
+    await ensureCustom();
+    const uses = await customUses();
+    return [...customById.values()].sort((a, b) => a.name.localeCompare(b.name) || a.disk_content.localeCompare(b.disk_content))
+      .map((c) => customOut(c, uses.get(c.id) ?? 0));
+  },
+
+  async createCustomAntibiotic(data) {
+    await ensureCustom();
+    const all = [...customById.values()];
+    const next = nextCustomIds(all);
+    const rec = customRec(data, next.antibiotic(), newKey(), [], next.breakpoint);
+    checkClash(rec, all);
+    await saveCustom([rec], []);
+    return customOut(rec, 0);
+  },
+
+  async updateCustomAntibiotic(id, data) {
+    await ensureCustom();
+    const old = customById.get(id);
+    if (!old) throw notFound();
+    const all = [...customById.values()];
+    const rec = customRec(data, id, old.uid, old.breakpoints, nextCustomIds(all).breakpoint);
+    checkClash(rec, all);
+    await saveCustom([rec], [old]);
+    return customOut(rec, (await customUses()).get(id) ?? 0);
+  },
+
+  async deleteCustomAntibiotic(id) {
+    await ensureCustom();
+    const c = customById.get(id);
+    if (!c) throw notFound();
+    const used = (await customUses()).get(id) ?? 0;
+    if (used) throw new ApiError(409, `${c.name} is used by ${used} measurement(s); delete those plates first`);
+    const templates = await db.getAll<TemplateRec>("templates", "antibiotic_id", id);
+    await db.write(["custom_antibiotics", "templates", "blobs"], async (tx) => {
+      for (const t of templates) {
+        await db.del(tx, "templates", t.id!);
+        await db.del(tx, "blobs", t.blob_key);
+      }
+      await db.del(tx, "custom_antibiotics", id);
+    });
+    if (templates.length) templatesReady = null;
+    forgetCustom();
+  },
+
+  async importCustomAntibiotics(items) {
+    await ensureCustom();
+    const before = [...customById.values()];
+    const byKey = new Map(before.map((c) => [customKey(c), c]));
+    const keys = items.map(customKey);
+    if (new Set(keys).size !== keys.length) throw invalid("An antibiotic (name and disk content) is repeated");
+    const next = nextCustomIds(before);
+    const recs: CustomAntibioticRec[] = [];
+    let created = 0, updated = 0;
+    for (const item of items) {
+      const old = byKey.get(customKey(item));
+      const rec = old ? customRec(item, old.id, old.uid, old.breakpoints, next.breakpoint) : customRec(item, next.antibiotic(), newKey(), [], next.breakpoint);
+      checkClash(rec, [...before.filter((c) => !recs.some((r) => r.id === c.id)), ...recs]);
+      recs.push(rec);
+      if (old) updated++; else created++;
+    }
+    await saveCustom(recs, before.filter((c) => recs.some((r) => r.id === c.id)));
+    return { created, updated };
+  },
 
   async experiments() {
     const [experiments, antibiograms, plates] = await Promise.all([
@@ -336,6 +504,7 @@ export const localApi: Api = {
   },
 
   async plate(id) {
+    await ensureCustom();
     const p = await db.get<PlateRec>("plates", id);
     if (!p) throw notFound();
     return toPlate(p);
@@ -365,6 +534,7 @@ export const localApi: Api = {
     const standard = standardById.get(data.standard_id);
     if (!standard) throw invalid("Unknown standard");
     if (standard.id === source.standard_id) throw invalid("The experiment already uses this standard");
+    await ensureCustom();
     // Everything is prepared first: an IndexedDB transaction cannot wait for the worker.
     const copies: { a: AntibiogramRec; plates: { p: PlateRec; image: Blob; annotated: Blob; measurements: MeasurementRec[] }[] }[] = [];
     for (const a of (await db.getAll<AntibiogramRec>("antibiograms", "experiment_id", id)).sort((x, y) => x.id - y.id)) {
@@ -402,7 +572,8 @@ export const localApi: Api = {
   },
 
   async exportExperiment(id, name) {
-    return experimentWorkbook(await experimentDetail(id), name, catalog.standards);
+    const detail = await experimentDetail(id);
+    return experimentWorkbook(detail, name, catalog.standards, await localApi.customAntibiotics(), catalog.families);
   },
 
   // ------------------------------------------------------------- analysis
@@ -447,6 +618,8 @@ export const localApi: Api = {
     if (!data.disks.length || data.disks.length !== data.antibiotic_ids.length) throw invalid("One antibiotic is required for every disk");
     const standard = standardById.get(data.standard_id);
     if (!standard || !familyById.has(data.family_id)) throw notFound();
+    await ensureCustom();
+    // The same antibiotic may be on several disks.
     if (data.antibiotic_ids.some((a) => !antibioticById.has(a))) throw invalid("Unknown antibiotic");
     const scale = pxPerMm(data.disks, data.disk_mm);
     const radii = await call("halos", { uploadId: id, disks: data.disks });
@@ -482,7 +655,8 @@ export const localApi: Api = {
 
     const ids = body.measurements.map((m) => m.antibiotic_id);
     if (!ids.length) throw invalid("The plate has no antibiotics");
-    if (new Set(ids).size !== ids.length) throw invalid("Each antibiotic can appear only once per plate");
+    // The same antibiotic may be on several disks of a plate (every reading is kept).
+    await ensureCustom();
     if (ids.some((a) => !antibioticById.has(a))) throw invalid("Unknown antibiotic");
 
     const scale = pxPerMm(body.measurements.map((m) => m.disk), body.disk_mm);
@@ -496,16 +670,21 @@ export const localApi: Api = {
       const category = m.category && CATEGORIES.includes(m.category) ? m.category : categorise(diameter, bp, standard);
       measurements.push({ antibiotic_id: m.antibiotic_id, breakpoint_id: bp?.id ?? null, standard_id: standard.id,
         disk_cx: m.disk.cx, disk_cy: m.disk.cy, disk_r: m.disk.r, halo_r: m.halo_r, diameter_mm: diameter, category,
-        microcolonies: m.microcolonies, interpretation: m.interpretation.slice(0, 1000) });
+        microcolonies: m.microcolonies, interpretation: m.interpretation.slice(0, 1000), blank_disk: !!m.blank_disk });
       annotations.push({ disk: m.disk, halo_r: m.halo_r, code: antibioticById.get(m.antibiotic_id)!.code, category,
         s_r: bp?.susceptible ? (bp.susceptible * scale) / 2 : null, r_r: bp?.resistant ? (bp.resistant * scale) / 2 : null });
     }
 
-    // Learn the confirmed disk codes (at most N templates per antibiotic).
+    // Learn the confirmed disk codes (at most N templates per antibiotic); a blank disk has no code to learn.
     const counts = new Map<number, number>();
     for (const t of await db.getAll<TemplateRec>("templates")) counts.set(t.antibiotic_id, (counts.get(t.antibiotic_id) ?? 0) + 1);
-    const learn = body.measurements.filter((m) => (counts.get(m.antibiotic_id) ?? 0) < TEMPLATES_PER_ANTIBIOTIC)
-      .map((m) => ({ antibioticId: m.antibiotic_id, disk: m.disk }));
+    const learn: { antibioticId: number; disk: Circle }[] = [];
+    for (const m of body.measurements) {
+      const n = counts.get(m.antibiotic_id) ?? 0;
+      if (m.blank_disk || n >= TEMPLATES_PER_ANTIBIOTIC) continue;
+      counts.set(m.antibiotic_id, n + 1);
+      learn.push({ antibioticId: m.antibiotic_id, disk: m.disk });
+    }
 
     const out = await call("finish", { uploadId: body.upload_id, annotations, learn });
 
@@ -556,12 +735,42 @@ export async function importBackupFile(file: Blob): Promise<{ count: number; kep
     throw invalid("The file is not an AntibiogramJ backup");
   }
   if (backup?.format !== "antibiogramj-backup" || backup.version !== 1) throw invalid("The file is not an AntibiogramJ backup");
+
+  // Custom antibiotics of the backup: the same one in this browser (same identity, otherwise same name, class and
+  // disk content), or a new one with ids of this browser. Their ids and breakpoint ids are mapped.
+  await ensureCustom();
+  const localCustom = [...customById.values()];
+  const next = nextCustomIds(localCustom);
+  const newCustom: CustomAntibioticRec[] = [];
+  const antibioticMap = new Map<number, number>(), breakpointMap = new Map<number, number | null>();
+  for (const c of backup.custom_antibiotics ?? []) {
+    if (!(c.id >= CUSTOM_ID_BASE) || !c.name || !Array.isArray(c.breakpoints)) throw invalid("The backup has an invalid custom antibiotic");
+    const same = (l: CustomAntibioticRec) => l.name.toLowerCase() === c.name.toLowerCase()
+      && l.drug_class.toLowerCase() === c.drug_class.toLowerCase() && l.disk_content === c.disk_content;
+    let local = localCustom.find((l) => c.uid && l.uid === c.uid) ?? localCustom.find(same);
+    if (!local) {
+      try {
+        local = customRec({ ...c, breakpoints: c.breakpoints }, next.antibiotic(), c.uid || newKey(), [], next.breakpoint);
+      } catch (e) {
+        throw invalid(`The backup has an invalid custom antibiotic: ${(e as Error).message}`);
+      }
+      localCustom.push(local);
+      newCustom.push(local);
+    }
+    antibioticMap.set(c.id, local.id);
+    for (const b of c.breakpoints) breakpointMap.set(b.id, local.breakpoints.find((x) => x.family_id === b.family_id)?.id ?? null);
+  }
+  const knownAntibiotic = (id: number) => (id >= CUSTOM_ID_BASE ? antibioticMap.has(id) : antibioticById.has(id) && !customById.has(id));
   for (const p of backup.plates) {
     for (const m of p.measurements) {
-      if (!antibioticById.has(m.antibiotic_id) || !standardById.has(m.standard_id)
+      if (!knownAntibiotic(m.antibiotic_id) || !standardById.has(m.standard_id)
         || (m.original_standard_id != null && !standardById.has(m.original_standard_id))) throw invalid("The backup uses an unknown catalogue");
     }
   }
+  const mapMeasurement = (m: MeasurementRec): MeasurementRec => (m.antibiotic_id < CUSTOM_ID_BASE ? m : {
+    ...m, antibiotic_id: antibioticMap.get(m.antibiotic_id)!,
+    breakpoint_id: m.breakpoint_id === null ? null : breakpointMap.get(m.breakpoint_id) ?? null,
+  });
   const blobs = new Map<string, Blob>();
   for (const [key, url] of Object.entries(backup.blobs)) blobs.set(key, await fromDataUrl(url));
 
@@ -571,7 +780,8 @@ export async function importBackupFile(file: Blob): Promise<{ count: number; kep
   const counts = new Map<number, number>();
   for (const t of existingTemplates) counts.set(t.antibiotic_id, (counts.get(t.antibiotic_id) ?? 0) + 1);
 
-  await db.write(["experiments", "antibiograms", "plates", "blobs", "templates"], async (tx) => {
+  await db.write(["experiments", "antibiograms", "plates", "blobs", "templates", "custom_antibiotics"], async (tx) => {
+    for (const c of newCustom) await db.put(tx, "custom_antibiotics", c);
     const expIds = new Map<number, number>(), abgIds = new Map<number, number>();
     const putBlob = async (key: string) => {
       const blob = blobs.get(key);
@@ -594,16 +804,18 @@ export async function importBackupFile(file: Blob): Promise<{ count: number; kep
     for (const { id: _id, ...p } of backup.plates) {
       const antibiogramId = abgIds.get(p.antibiogram_id);
       if (antibiogramId === undefined) continue;
-      await db.put(tx, "plates", { ...p, antibiogram_id: antibiogramId, experiment_id: expIds.get(p.experiment_id)!,
+      await db.put(tx, "plates", { ...p, measurements: p.measurements.map(mapMeasurement), antibiogram_id: antibiogramId, experiment_id: expIds.get(p.experiment_id)!,
         image_key: await putBlob(p.image_key), annotated_key: await putBlob(p.annotated_key) });
     }
     for (const t of backup.templates) {
-      if (!antibioticById.has(t.antibiotic_id) || (counts.get(t.antibiotic_id) ?? 0) >= TEMPLATES_PER_ANTIBIOTIC) continue;
-      counts.set(t.antibiotic_id, (counts.get(t.antibiotic_id) ?? 0) + 1);
-      await db.put(tx, "templates", { antibiotic_id: t.antibiotic_id, blob_key: await putBlob(t.blob_key) });
+      const antibioticId = t.antibiotic_id >= CUSTOM_ID_BASE ? antibioticMap.get(t.antibiotic_id) : t.antibiotic_id;
+      if (antibioticId === undefined || !knownAntibiotic(t.antibiotic_id) || (counts.get(antibioticId) ?? 0) >= TEMPLATES_PER_ANTIBIOTIC) continue;
+      counts.set(antibioticId, (counts.get(antibioticId) ?? 0) + 1);
+      await db.put(tx, "templates", { antibiotic_id: antibioticId, blob_key: await putBlob(t.blob_key) });
     }
   });
   templatesReady = null; // reload with the imported templates
+  forgetCustom();
   return { count: backup.experiments.length, kept };
 }
 
@@ -624,13 +836,17 @@ export async function backupBlob(experimentIds?: number[]): Promise<Blob> {
   const antibiograms = only ? allAntibiograms.filter((a) => only.has(a.experiment_id)) : allAntibiograms;
   const plates = only ? allPlates.filter((p) => only.has(p.experiment_id)) : allPlates;
   const templates = only ? [] : allTemplates;
+  await ensureCustom();
+  const used = new Set(plates.flatMap((p) => p.measurements.map((m) => m.antibiotic_id)));
+  const custom = [...customById.values()].filter((c) => !only || used.has(c.id));
   const blobs: Record<string, string> = {};
   const keys = [...plates.flatMap((p) => [p.image_key, p.annotated_key]), ...templates.map((t) => t.blob_key)];
   for (const key of keys) {
     const blob = await db.get<Blob>("blobs", key);
     if (blob) blobs[key] = await toDataUrl(blob);
   }
-  const backup: Backup = { format: "antibiogramj-backup", version: 1, exported_at: now(), experiments, antibiograms, plates, templates, blobs };
+  const backup: Backup = { format: "antibiogramj-backup", version: 1, exported_at: now(), experiments, antibiograms, plates, templates, blobs,
+    custom_antibiotics: custom };
   return new Blob([JSON.stringify(backup)], { type: "application/json" });
 }
 
