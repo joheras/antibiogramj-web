@@ -15,7 +15,7 @@ export default function ExpertRulesPanel({ antibiogram, evaluation, standardName
   onTests: (tests: Record<string, string>) => void; onEdit: () => void;
 }) {
   const { rules, speciesKnown, organism } = evaluation;
-  const tests = supplementaryTestsFor(antibiogram);
+  const tests = supplementaryTestsFor(antibiogram).filter((t) => !t.phenotypes);
   const setTest = (key: string, value: string) => {
     const next = { ...antibiogram.supplementary_tests };
     if (value) next[key] = value;
@@ -33,7 +33,7 @@ export default function ExpertRulesPanel({ antibiogram, evaluation, standardName
         </p>
       )}
       {tests.length > 0 && (
-        <details className="supplementary" open={Object.keys(antibiogram.supplementary_tests).length > 0}>
+        <details className="supplementary" open={tests.some((t) => antibiogram.supplementary_tests[t.key])}>
           <summary>Supplementary tests</summary>
           <div className="form-grid">
             {tests.map((t) => (

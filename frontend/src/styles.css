@@ -361,3 +361,17 @@ kbd { font: 0.85em ui-monospace, monospace; background: var(--surface-2); border
   .topbar { padding: 10px 14px; }
   .topbar-user { gap: 10px; }
 }
+
+/* ------------------------------------------------------- results order */
+th.sortable { padding: 0; }
+th.sortable button { all: unset; box-sizing: border-box; display: flex; gap: 4px; align-items: center; width: 100%; padding: 7px 10px; cursor: pointer; }
+th.sortable.num button { justify-content: flex-end; }
+th.sortable button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+th.sortable .sort-mark { opacity: 0.35; font-size: 0.7rem; }
+th.sorted { color: var(--text); }
+th.sorted .sort-mark { opacity: 1; color: var(--accent); }
+.order-bar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 4px 0 6px; }
+.order-bar label.check { margin: 0; }
+tr.class-group td { background: var(--surface-2); font-weight: 600; font-size: 0.8rem; color: var(--muted); }
+.esbl-decision { margin: 10px 0 12px; }
+.esbl-decision .form-grid { align-items: end; }

@@ -14,7 +14,7 @@
 // phenotype is unclear).
 
 import type { Antibiogram, Measurement } from "./api";
-import { enterobacterales, is, organismOf, sAureus, type Organism } from "./expertRules.ts"; // explicit extension: also run by node (scripts/test-phenotypes.mts)
+import { enterobacterales, evaluate, is, organismOf, sAureus, type EsblStatus, type Evaluation, type Organism } from "./expertRules.ts"; // explicit extension: also run by node (scripts/test-phenotypes.mts)
 
 export const GUIDE = "EUCAST guidelines for detection of resistance mechanisms v2.01 (July 2017)";
 export const CDT = "EUCAST technical guidance on the combination disk test for ESBL confirmation (February 2019)";
@@ -120,13 +120,16 @@ export interface Phenotype {
   status: PhenotypeStatus;
   /** Headline, e.g. "Metallo-β-lactamase (presumptive)". */
   result: string;
-  /** Highest step reached: screening, phenotypic confirmation, or a result recorded by the user. */
-  stage: "screening" | "confirmation" | "recorded";
+  /** Highest step reached: screening, phenotypic confirmation, a result recorded by the user, or a decision set
+   *  manually that replaces the automatic result (ESBL). */
+  stage: "screening" | "confirmation" | "recorded" | "manual";
   /** The measurements and tests that led to the result, each with the cut-off and its section. */
   evidence: string[];
   /** What to do next and the caveats of the guideline. */
   notes: string[];
   source: string;
+  /** With stage "manual": the result the disks and tests give without the manual decision. */
+  automatic?: Phenotype;
 }
 
 export interface PhenotypeReport {
@@ -243,6 +246,27 @@ function esbl(r: Results, o: Organism, tests: Record<string, string>, pairs: Pai
   }
   return { ...base, status: "negative", stage: "screening", evidence, notes,
     result: complete ? "ESBL screening negative" : "ESBL screening negative (incomplete)" };
+}
+
+/** The ESBL decision set manually (supplementary tests esbl_override and esbl_override_reason) replaces the
+ *  automatic result, which is kept as evidence; e.g. a confirmation done elsewhere, or an exception such as a
+ *  chromosomal enzyme the laboratory does not report as ESBL. */
+function esblOverride(auto: Phenotype | null, tests: Record<string, string>): Phenotype | null {
+  const decision = tests.esbl_override, reason = tests.esbl_override_reason?.trim();
+  if (decision !== "confirmed" && decision !== "excluded") return auto;
+  const status: PhenotypeStatus = decision === "confirmed" ? "positive" : "negative";
+  const evidence = [`Set manually${reason ? `: ${reason}` : " (no reason given)"}`];
+  const notes: string[] = [];
+  if (auto) {
+    evidence.push(`Automatic result: ${auto.result} (${STATUS_LABEL[auto.status].toLowerCase()})`, ...auto.evidence);
+    if ((auto.status === "positive") !== (status === "positive") && auto.status !== "screen-positive" && auto.status !== "indeterminate")
+      notes.push("The manual decision differs from the automatic result: check that it is intended.");
+  }
+  notes.push(decision === "confirmed"
+    ? "The manual decision takes precedence over the disks and the recorded tests; the expert rules treat the isolate as an ESBL producer."
+    : "The manual decision takes precedence over the disks and the recorded tests; the expert rules do not treat the isolate as an ESBL producer.");
+  return { mechanism: "ESBL", status, stage: "manual", evidence, notes, source: auto?.source ?? `${GUIDE}, chapter 3`,
+    result: decision === "confirmed" ? "ESBL producer (set manually)" : "ESBL excluded (set manually)", automatic: auto ?? undefined };
 }
 
 // ---- Acquired AmpC in Enterobacterales (GUIDE chapter 4)
@@ -465,7 +489,7 @@ export function detectPhenotypes(a: Pick<Antibiogram, "family" | "genus" | "spec
   const phenotypes: Phenotype[] = [];
   if (enterobacterales(o)) {
     const cpe = carbapenemase(r, tests, pairs);
-    const e = esbl(r, o, tests, pairs, cpe ?? undefined);
+    const e = esblOverride(esbl(r, o, tests, pairs, cpe ?? undefined), tests);
     const c = ampc(r, o, tests);
     for (const p of [e, c, cpe]) if (p) phenotypes.push(p);
   }
@@ -474,9 +498,22 @@ export function detectPhenotypes(a: Pick<Antibiogram, "family" | "genus" | "spec
   return { phenotypes, pairs, unpaired, organism: [o.genus, o.species].filter(Boolean).join(" ") || a.family.name };
 }
 
+/** ESBL status for the expert rules (evaluate in expertRules.ts); undefined when no ESBL phenotype applies. */
+export function esblStatus(report: PhenotypeReport, tests: Record<string, string> = {}): EsblStatus | undefined {
+  const p = report.phenotypes.find((x) => x.mechanism === "ESBL");
+  if (!p) return undefined;
+  return { status: p.status, manual: p.stage === "manual", reason: p.stage === "manual" ? tests.esbl_override_reason?.trim() || undefined : undefined };
+}
+
+/** Phenotypes and expert rules of an antibiogram: the rules that depend on ESBL production see the ESBL phenotype. */
+export function analyse(a: Parameters<typeof detectPhenotypes>[0], standard?: Parameters<typeof evaluate>[1]): { report: PhenotypeReport; evaluation: Evaluation } {
+  const report = detectPhenotypes(a);
+  return { report, evaluation: evaluate(a, standard, esblStatus(report, a.supplementary_tests)) };
+}
+
 export const STATUS_LABEL: Record<PhenotypeStatus, string> = {
   positive: "Detected", negative: "Not detected", "screen-positive": "Screening positive", indeterminate: "Indeterminate",
 };
 export const STAGE_LABEL: Record<Phenotype["stage"], string> = {
-  screening: "Screening", confirmation: "Phenotypic confirmation", recorded: "Recorded test",
+  screening: "Screening", confirmation: "Phenotypic confirmation", recorded: "Recorded test", manual: "Set manually",
 };

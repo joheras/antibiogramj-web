@@ -37,6 +37,10 @@ export interface Reported {
   rules: string[];       // ids of the rules that changed it
 }
 
+/** ESBL phenotype as the rules see it: detected (by the disks, a recorded test or set manually), excluded
+ *  manually, or anything else (not detected, screening only, indeterminate). */
+export interface EsblStatus { status: "positive" | "negative" | "screen-positive" | "indeterminate"; manual: boolean; reason?: string }
+
 export interface Evaluation {
   rules: FiredRule[];
   reported: Map<number, Reported>; // by measurement id
@@ -110,6 +114,8 @@ export interface SupplementaryTest {
   label: string;
   options: { value: string; label: string }[];
   applies: (o: Organism) => boolean;
+  /** Shown with the resistance phenotypes (PhenotypesPanel) instead of the expert-rules supplementary tests. */
+  phenotypes?: boolean;
 }
 
 const POS_NEG = [{ value: "positive", label: "Positive" }, { value: "negative", label: "Negative" }];
@@ -135,7 +141,18 @@ export const SUPPLEMENTARY_TESTS: SupplementaryTest[] = [
       { value: "OXA-48", label: "OXA-48-like" }, { value: "positive", label: "Positive (type not known)" },
       { value: "negative", label: "Negative" }] },
   { key: "beta_lactamase", label: "Beta-lactamase (chromogenic cephalosporin)", options: POS_NEG, applies: haemophilus },
+  // Manual ESBL decision: takes precedence over the automatic ESBL phenotype (phenotypes.ts), with a reason
+  // (FREE_TEXT_TESTS), and the optional reporting policy of ESBL producers (rule "ESBL reporting").
+  { key: "esbl_override", label: "ESBL set manually", applies: enterobacterales, phenotypes: true,
+    options: [{ value: "confirmed", label: "ESBL producer (confirmed)" }, { value: "excluded", label: "Not an ESBL producer (excluded)" }] },
+  { key: "esbl_report", label: "Reporting of ESBL producers", applies: enterobacterales, phenotypes: true,
+    options: [{ value: "resistant", label: "Report penicillins, cephalosporins and aztreonam resistant" }] },
 ];
+
+/** Free-text entries stored with the supplementary tests and their maximum length (same as backend schemas.py). */
+export const FREE_TEXT_TESTS: Record<string, { label: string; max: number }> = {
+  esbl_override_reason: { label: "Reason for the manual ESBL decision", max: 300 },
+};
 
 export function supplementaryTestsFor(a: Pick<Antibiogram, "family" | "genus" | "species">): SupplementaryTest[] {
   const o = organismOf(a);
@@ -247,7 +264,10 @@ class Context {
   readonly iso: Isolate;
   readonly o: Organism;
   readonly tests: Record<string, string>;
-  constructor(iso: Isolate, o: Organism, tests: Record<string, string>) { this.iso = iso; this.o = o; this.tests = tests; }
+  readonly esbl?: EsblStatus;
+  constructor(iso: Isolate, o: Organism, tests: Record<string, string>, esbl?: EsblStatus) {
+    this.iso = iso; this.o = o; this.tests = tests; this.esbl = esbl;
+  }
 
   fire(r: Omit<FiredRule, "agents"> & { agents?: string[] }) {
     if (!this.rules.some((x) => x.id === r.id)) this.rules.push({ ...r, agents: r.agents ?? [] });
@@ -537,7 +557,7 @@ function enterobacteralesRules(ctx: Context) {
         agents: bli.map((k) => iso.label(k)),
         message: `Resistant to ${list(r.map((k) => iso.label(k)))} (phenotype most often caused by an ESBL) and susceptible to ` +
           `${list(bli.map((k) => iso.label(k)))}: report as tested. Beta-lactam/inhibitor combinations against ESBL producers ` +
-          "remain controversial; use appropriate dosing." });
+          `remain controversial; use appropriate dosing.${esblNote(ctx)}` });
       const s = [...thirdGen, "cefepime"].filter((k) => iso.notR(k));
       if (s.length) ctx.fire({ id: "ER Enterobacterales 7", kind: "warning", source: src(7), url: URL_ER, grade: "A",
         agents: s.map((k) => iso.label(k)),
@@ -551,6 +571,43 @@ function enterobacteralesRules(ctx: Context) {
   if (is(o, "serratia", "providencia", "proteus", "morganella morganii") && iso.tested("tigecycline"))
     inferred(ctx, "ER Enterobacterales 9", src(9), "C", "Tigecycline has poor activity against Serratia, Providencia, Proteus and M. morganii",
       ["tigecycline"], "R", true);
+}
+
+/** The manual ESBL decision, for the messages of the rules that mention ESBL production. */
+function esblNote(ctx: Context): string {
+  const e = ctx.esbl;
+  if (!e?.manual || (e.status !== "positive" && e.status !== "negative")) return "";
+  return ` ESBL ${e.status === "positive" ? "production confirmed" : "production excluded"} manually${e.reason ? ` (${e.reason})` : ""}.`;
+}
+
+const URL_ESBL = "https://www.eucast.org/bacteria/important-additional-information/resistance-detection/";
+/** Beta-lactams edited by the "report resistant" policy for ESBL producers: penicillins, cephalosporins and
+ *  aztreonam, except temocillin, mecillinam, the cephamycins, cefiderocol and the inhibitor combinations. */
+const esblEdited: Sel = (k, c) => !k.includes("-")
+  && ((drugClass("penicillins", "temocillin", "mecillinam")(k, c)) || drugClass("cephalosporins", "cefoxitin", "cefotetan", "cefmetazole", "cefiderocol")(k, c)
+    || drugClass("monobactams")(k, c));
+
+/**
+ * Rules that depend on ESBL production (phenotypes.ts, including the manual decision). EUCAST expert rules v3
+ * report the beta-lactams of ESBL producers as tested; laboratories that still edit them (CLSI M100 before
+ * 2010, EUCAST expert rules v1-v2) choose the "report resistant" policy per antibiogram (esbl_report).
+ */
+function esblRules(ctx: Context) {
+  const e = ctx.esbl;
+  if (ctx.tests.esbl_report !== "resistant" || !e) return;
+  const source = "Reporting policy for ESBL producers chosen by the laboratory (CLSI M100 before 2010; not in EUCAST expert rules v3)";
+  if (e.status === "positive") {
+    const tested = [...new Set(ctx.iso.select(esblEdited).map((r) => r.key))];
+    const why = `ESBL producer (${e.manual ? `set manually${e.reason ? `: ${e.reason}` : ""}` : "resistance phenotypes"})`;
+    if (tested.length) inferred(ctx, "ESBL reporting", source, "", why, tested, "R", true, URL_ESBL);
+    else ctx.fire({ id: "ESBL reporting", kind: "inference", source, url: URL_ESBL, message: `${why}: no penicillin, cephalosporin or aztreonam result to edit.` });
+  } else if (e.manual && e.status === "negative") {
+    ctx.fire({ id: "ESBL reporting", kind: "inference", source, url: URL_ESBL,
+      message: `ESBL production excluded manually${e.reason ? ` (${e.reason})` : ""}: the beta-lactams are reported as tested.` });
+  } else if (e.status === "screen-positive" || e.status === "indeterminate") {
+    ctx.fire({ id: "ESBL reporting", kind: "warning", source, url: URL_ESBL,
+      message: "ESBL not confirmed yet: the beta-lactams are reported as tested until ESBL production is confirmed (or set manually)." });
+  }
 }
 
 function salmonellaRules(ctx: Context) {
@@ -825,18 +882,21 @@ function technicalUncertainty(ctx: Context) {
 
 // ---------------------------------------------------------------- evaluation
 
+/** ``esbl``: status of the ESBL phenotype (esblStatus in phenotypes.ts, which includes the manual decision); the
+ *  rules that depend on ESBL production use it. */
 export function evaluate(a: Pick<Antibiogram, "family" | "genus" | "species" | "plates"> & { supplementary_tests?: Record<string, string> },
-  standard?: Pick<Standard, "name">): Evaluation {
+  standard?: Pick<Standard, "name">, esbl?: EsblStatus): Evaluation {
   const o = organismOf(a);
   const measurements = a.plates.flatMap((p) => p.measurements);
-  const tests = Object.fromEntries(supplementaryTestsFor(a).map((t) => [t.key, a.supplementary_tests?.[t.key]])
-    .filter(([, v]) => v)) as Record<string, string>;
-  const ctx = new Context(new Isolate(measurements), o, tests);
+  const tests = Object.fromEntries([...supplementaryTestsFor(a).map((t) => t.key), ...Object.keys(FREE_TEXT_TESTS)]
+    .map((k) => [k, a.supplementary_tests?.[k]]).filter(([, v]) => v)) as Record<string, string>;
+  const ctx = new Context(new Isolate(measurements), o, tests, esbl);
 
   expectedResistant(ctx);
   expectedSusceptible(ctx);
   if (enterobacterales(o)) {
     enterobacteralesRules(ctx);
+    esblRules(ctx);
     if (salmonella(o)) salmonellaRules(ctx);
   }
   if (staphylococci(o)) staphylococcusRules(ctx);

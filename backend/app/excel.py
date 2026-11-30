@@ -7,6 +7,7 @@ A summary sheet with one row per measurement, followed by one sheet per
 antibiogram with the same layout as the desktop application.
 """
 
+import re
 from io import BytesIO
 
 from openpyxl import Workbook
@@ -45,6 +46,11 @@ def _category(category: str, standard) -> str:
     return "Susceptible, increased exposure" if category == "Intermediate" and increased else category
 
 
+def antibiotic_class(drug_class: str | None) -> str:
+    """Drug class of the catalogue without the footnote digits of some EUCAST tables ("Macrolides1")."""
+    return re.sub(r"\d+$", "", drug_class or "").strip()
+
+
 def _limit(bp, attr: str):
     return getattr(bp, attr) if bp is not None else None
 
@@ -73,7 +79,7 @@ def experiment_workbook(experiment: Experiment) -> bytes:
     ws.append(["QC ranges", qc.source() if any_qc else "No QC strains in this experiment"])
     ws.append(["Reinterpretation of", experiment.reinterpreted_from or ""])
     _header(ws, 6, ["Antibiogram", "Family", "Genus", "Species", "Strain", "Sample", "Plate", "Antibiotic",
-                    "Code", "Disk content", "Diameter (mm)", "Category", "Microcolonies", "Interpretation",
+                    "Antibiotic class", "Code", "Disk content", "Diameter (mm)", "Category", "Microcolonies", "Interpretation",
                     "Breakpoint case", "S limit (mm)", "R limit (mm)", "QC strain", "QC range (mm)", "QC target",
                     "QC result", "Standard", "Original standard", "Original category"])
     for a in experiment.antibiograms:
@@ -83,7 +89,7 @@ def experiment_workbook(experiment: Experiment) -> bytes:
                 qc_cells, status = _qc_cells(strain, m)
                 original = m.original_standard
                 ws.append([a.id, family_label(a.family.name, experiment.standard), a.genus, a.species, a.strain,
-                           a.sample, p.id, m.antibiotic.name,
+                           a.sample, p.id, m.antibiotic.name, antibiotic_class(m.antibiotic.drug_class),
                            m.antibiotic.code, m.antibiotic.disk_content, m.diameter_mm,
                            _category(m.category, experiment.standard),
                            "Yes" if m.microcolonies else "No", m.interpretation,
@@ -94,9 +100,9 @@ def experiment_workbook(experiment: Experiment) -> bytes:
                             + (" (set manually)" if m.original_overridden else "")) if original else ""])
                 fill = _CATEGORY_FILL.get(m.category)
                 if fill:
-                    ws.cell(row=ws.max_row, column=12).fill = fill
+                    ws.cell(row=ws.max_row, column=13).fill = fill
                 if status in _QC_FILL:
-                    ws.cell(row=ws.max_row, column=21).fill = _QC_FILL[status]
+                    ws.cell(row=ws.max_row, column=22).fill = _QC_FILL[status]
     _autosize(ws)
 
     for i, a in enumerate(experiment.antibiograms, start=1):
@@ -113,19 +119,20 @@ def experiment_workbook(experiment: Experiment) -> bytes:
             ws.cell(row=8, column=1, value="QC strain").font = _BOLD
             ws.cell(row=8, column=2, value=f"{strain['name']} ({qc.source()})")
         ws.cell(row=9, column=1, value="Antibiotics").font = _BOLD
-        _header(ws, 10, ["Antibiotic name", "Category", "Microcolonies", "Interpretation", "Diameter (mm)", "Plate",
+        _header(ws, 10, ["Antibiotic name", "Antibiotic class", "Category", "Microcolonies", "Interpretation", "Diameter (mm)", "Plate",
                          *(["QC range (mm)", "QC target", "QC result"] if strain else [])])
         for p in a.plates:
             for m in p.measurements:
                 qc_cells, status = _qc_cells(strain, m)
-                ws.append([f"{m.antibiotic.name} {m.antibiotic.disk_content}", _category(m.category, experiment.standard),
+                ws.append([f"{m.antibiotic.name} {m.antibiotic.disk_content}", antibiotic_class(m.antibiotic.drug_class),
+                           _category(m.category, experiment.standard),
                            "Yes" if m.microcolonies else "No", m.interpretation, m.diameter_mm, p.id,
                            *(qc_cells[1:] if strain else [])])
                 fill = _CATEGORY_FILL.get(m.category)
                 if fill:
-                    ws.cell(row=ws.max_row, column=2).fill = fill
+                    ws.cell(row=ws.max_row, column=3).fill = fill
                 if status in _QC_FILL:
-                    ws.cell(row=ws.max_row, column=9).fill = _QC_FILL[status]
+                    ws.cell(row=ws.max_row, column=10).fill = _QC_FILL[status]
         _autosize(ws)
 
     buffer = BytesIO()

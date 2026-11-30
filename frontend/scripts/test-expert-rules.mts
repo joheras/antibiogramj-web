@@ -3,7 +3,7 @@
 //   node --experimental-strip-types --no-warnings scripts/test-expert-rules.mts
 import fs from "node:fs";
 import type { Antibiogram, Breakpoint, Measurement } from "../src/api.ts";
-import { evaluate } from "../src/expertRules.ts";
+import { evaluate, type EsblStatus } from "../src/expertRules.ts";
 
 const catalog = JSON.parse(fs.readFileSync(new URL("../src/browser/catalog.json", import.meta.url), "utf8"));
 const eucast = catalog.standards.find((s: { name: string; version: string }) => s.name === "EUCAST" && s.version === "16.1");
@@ -37,8 +37,9 @@ function isolate(familyName: string, genus: string, species: string, results: [s
 }
 
 let failures = 0;
-function check(title: string, a: Antibiogram, expectRules: string[], expectReported: Record<string, string> = {}, forbid: string[] = []) {
-  const ev = evaluate(a, eucast);
+function check(title: string, a: Antibiogram, expectRules: string[], expectReported: Record<string, string> = {}, forbid: string[] = [],
+  esbl?: EsblStatus) {
+  const ev = evaluate(a, eucast, esbl);
   const ids = ev.rules.map((r) => r.id);
   const reported: Record<string, string> = {};
   for (const m of a.plates[0].measurements) {
@@ -138,6 +139,17 @@ check("Mechanisms are not expert rules", isolate("Enterobacteriaceae", "Klebsiel
 check("Tests that do not apply to the organism are ignored", isolate("Enterobacteriaceae", "Escherichia", "coli", [
   ["Ampicillin", 20],
 ], { van: "vanA", mec: "positive" }), ["ER Enterobacterales 1"], {}, ["ER Enterococcus 5 (vanA)"]);
+
+// ESBL reporting policy: only with esbl_report and an ESBL producer (the status comes from phenotypes.ts)
+const esblIsolate = (tests: Record<string, string>) => isolate("Enterobacteriaceae", "Klebsiella", "pneumoniae", [
+  ["Cefotaxime", 25], ["Ceftriaxone", 30], ["Cefoxitin", 25], ["Ceftazidime-avibactam", 25], ["Amoxicillin-clavulanic acid", 22], ["Aztreonam", 30],
+], tests);
+check("ESBL producer, policy 'report resistant'", esblIsolate({ esbl_report: "resistant" }), ["ESBL reporting"],
+  { Cefotaxime: "R", Ceftriaxone: "R", Aztreonam: "R" }, [], { status: "positive", manual: false });
+check("ESBL producer, policy not chosen: as tested", esblIsolate({}), [], {}, ["ESBL reporting"], { status: "positive", manual: false });
+check("ESBL excluded manually: as tested, with the reason", esblIsolate({ esbl_report: "resistant" }), ["ESBL reporting"], {}, [],
+  { status: "negative", manual: true, reason: "chromosomal enzyme" });
+check("ESBL policy without ESBL status (no phenotype): as tested", esblIsolate({ esbl_report: "resistant" }), [], {}, ["ESBL reporting"]);
 
 console.log(failures ? `\n${failures} case(s) failed` : "\nAll cases passed");
 process.exit(failures ? 1 : 0);

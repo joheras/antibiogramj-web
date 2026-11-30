@@ -256,6 +256,13 @@ export default function HelpPage() {
               reported after the expert rules, and the expert-system messages. <b>Export to Excel</b> downloads an .xlsx
               workbook with all the measurements of the experiment. <b>Edit</b> changes the organism data of an
               antibiogram; plates, antibiograms and experiments can be deleted.</p>
+            <p>The <b>Class</b> column gives the antibiotic class (penicillins, cephalosporins, carbapenems,
+              aminoglycosides, fluoroquinolones…). Click a column header (<i>Antibiotic</i>, <i>Class</i>, <i>Plate</i>,
+              <i> Diameter</i>, <i>Category</i>, <i>Reported</i>) to sort the table; a second click reverses the order and a
+              third goes back to the plate and disk order. Categories sort S, I, R, with the results without a category
+              last. <b>Group by antibiotic class</b> splits the table by class in the usual report order (combination disks
+              last). The order is the same in the experiment and plate views and is remembered in this browser. The Excel
+              export has an <i>Antibiotic class</i> column.</p>
             <Figure src={experimentView} caption="Experiment view of the example, with the expert-system messages." height={846} />
           </section>
 
@@ -363,8 +370,19 @@ export default function HelpPage() {
               meropenem 18 mm (&lt; 25 mm, always investigate) and meropenem + dipicolinic acid 25 mm (+7), + boronic acid
               19 mm (+1), + cloxacillin 18 mm (0) is, with a synergy cut-off of 5 mm from the package insert, a
               <i> metallo-β-lactamase (presumptive)</i>.</p>
-            <p>Phenotypes are presumptive results for infection control and surveillance: they never change the categories,
-              and must be confirmed, genotypically for carbapenemases and whenever the result is unclear. They are in the
+            <p><b>ESBL decision.</b> Open <i>ESBL decision</i> in the panel to set ESBL by hand when the laboratory knows
+              better than the disks: <i>ESBL producer (confirmed)</i>, e.g. confirmed by PCR elsewhere, or <i>Not an ESBL
+              producer (excluded)</i>, an exception such as the chromosomal K1 enzyme of <i>K. oxytoca</i>. Write the reason.
+              The manual decision takes precedence over the disks and the recorded tests; the automatic result is still
+              shown next to it and in the evidence, with a note when they disagree. <i>Reporting of ESBL producers</i> is
+              <i> as tested</i> by default, as in the EUCAST expert rules v3; with <i>Report penicillins, cephalosporins and
+              aztreonam resistant</i> (the former CLSI practice) the expert rules report those agents resistant in ESBL
+              producers (detected or confirmed by hand), except temocillin, mecillinam, cefoxitin, cefiderocol and the
+              inhibitor combinations, and an isolate excluded by hand is reported as tested. The decision, its reason and
+              the policy are saved with the antibiogram, in the Excel export and in the backups.</p>
+            <p>Phenotypes are presumptive results for infection control and surveillance: they never change the measured
+              categories (only the ESBL reporting policy above changes the <b>Reported</b> column), and must be confirmed,
+              genotypically for carbapenemases and whenever the result is unclear. They are in the
               Excel export (a section per antibiogram and a <i>Phenotypes</i> sheet) and their inputs (measurements and
               supplementary tests) are in the backups.</p>
           </section>

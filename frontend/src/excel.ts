@@ -2,8 +2,9 @@
 // which runs in the browser). Same layout as the desktop application (workspace/utils/ExcelGeneration.java):
 // a summary sheet with one row per measurement, then one sheet per antibiogram.
 import { categoryLabel, familyLabel, standardLabel, type Download, type ExperimentDetail, type Measurement, type Standard } from "./api";
-import { CATEGORY_NAME, evaluate, EXPERT_SYSTEM_SOURCES, SUPPLEMENTARY_TESTS } from "./expertRules";
-import { detectPhenotypes, PHENOTYPE_SOURCES, STAGE_LABEL, STATUS_LABEL as PHENOTYPE_STATUS, type PhenotypeStatus } from "./phenotypes";
+import { CATEGORY_NAME, EXPERT_SYSTEM_SOURCES, FREE_TEXT_TESTS, SUPPLEMENTARY_TESTS } from "./expertRules";
+import { analyse, PHENOTYPE_SOURCES, STAGE_LABEL, STATUS_LABEL as PHENOTYPE_STATUS, type PhenotypeStatus } from "./phenotypes";
+import { antibioticClass } from "./results";
 import { QC_SOURCE, qcResult, qcStrain, rangeLabel, STATUS_LABEL, type QcStrain } from "./qc";
 import { workbook, type Cell, type Sheet } from "./xlsx";
 
@@ -32,7 +33,7 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
     ["Experiment", e.name], ["Standard", standardLabel(e.standard)], ["Comments", e.comments],
     ["QC ranges", e.antibiograms.some((a) => qcStrain(a.qc_strain)) ? QC_SOURCE : "No QC strains in this experiment"],
     ["Reinterpretation of", e.reinterpreted_from ?? ""],
-    h("Antibiogram", "Family", "Genus", "Species", "Strain", "Sample", "Plate", "Antibiotic", "Code", "Disk content",
+    h("Antibiogram", "Family", "Genus", "Species", "Strain", "Sample", "Plate", "Antibiotic", "Antibiotic class", "Code", "Disk content",
       "Diameter (mm)", "Category", "Reported (expert rules)", "Microcolonies", "Interpretation", "Breakpoint case",
       "S limit (mm)", "R limit (mm)", "QC strain", "QC range (mm)", "QC target", "QC result", "Standard",
       "Original standard", "Original category"),
@@ -44,8 +45,8 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
     h("Antibiogram", "Genus", "Species", "Strain", "Sample", "Mechanism", "Status", "Stage", "Result", "Evidence", "Notes"),
   ];
   e.antibiograms.forEach((a, i) => {
-    const evaluation = evaluate(a, e.standard);
     const qc = qcStrain(a.qc_strain);
+    const { report, evaluation } = analyse(a, e.standard);
     const reported = (m: Measurement): Cell => {
       const r = evaluation.reported.get(m.id);
       return r?.category ? cat(CATEGORY_NAME[r.category]) : "as tested";
@@ -58,16 +59,16 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
       [{ v: "Comments", s: "bold" }, a.comments],
       ...(qc ? [[{ v: "QC strain", s: "bold" }, `${qc.name} (${QC_SOURCE})`] as Cell[]] : []),
       [], [{ v: "Antibiotics", s: "bold" }],
-      h("Antibiotic name", "Category", "Reported (expert rules)", "Microcolonies", "Interpretation", "Diameter (mm)", "Plate",
+      h("Antibiotic name", "Antibiotic class", "Category", "Reported (expert rules)", "Microcolonies", "Interpretation", "Diameter (mm)", "Plate",
         ...(qc ? ["QC range (mm)", "QC target", "QC result"] : []), "Standard", "Original standard", "Original category"),
     ];
     for (const p of a.plates) {
       for (const m of p.measurements) {
-        summary.push([a.id, familyLabel(a.family.name, e.standard), a.genus, a.species, a.strain, a.sample, p.id, m.antibiotic.name, m.antibiotic.code,
+        summary.push([a.id, familyLabel(a.family.name, e.standard), a.genus, a.species, a.strain, a.sample, p.id, m.antibiotic.name, antibioticClass(m.antibiotic), m.antibiotic.code,
           m.antibiotic.disk_content, m.diameter_mm, cat(m.category), reported(m), m.microcolonies ? "Yes" : "No", m.interpretation,
           m.breakpoint?.case ?? "", m.breakpoint?.susceptible ?? null, m.breakpoint?.resistant ?? null, ...qcCells(qc, m),
           standardLabel(standard(m.standard_id)), ...original(m)]);
-        rows.push([`${m.antibiotic.name} ${m.antibiotic.disk_content}`, cat(m.category), reported(m), m.microcolonies ? "Yes" : "No",
+        rows.push([`${m.antibiotic.name} ${m.antibiotic.disk_content}`, antibioticClass(m.antibiotic), cat(m.category), reported(m), m.microcolonies ? "Yes" : "No",
           m.interpretation, m.diameter_mm, p.id, ...(qc ? qcCells(qc, m).slice(1) : []), standardLabel(standard(m.standard_id)),
           ...original(m)]);
       }
@@ -76,8 +77,9 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
     if (tests.length) {
       rows.push([], [{ v: "Supplementary tests", s: "bold" }]);
       for (const t of tests) rows.push([t.label, t.options.find((o) => o.value === a.supplementary_tests[t.key])?.label ?? a.supplementary_tests[t.key]]);
+      for (const [key, { label }] of Object.entries(FREE_TEXT_TESTS)) if (a.supplementary_tests[key]) rows.push([label, a.supplementary_tests[key]]);
     }
-    const phenotypes = qc ? null : detectPhenotypes(a);
+    const phenotypes = qc ? null : report;
     if (phenotypes && (phenotypes.phenotypes.length || phenotypes.pairs.length)) {
       rows.push([], [{ v: "Resistance phenotypes", s: "bold" }], h("Mechanism", "Status", "Stage", "Result", "Evidence", "Notes", "Source"));
       for (const p of phenotypes.phenotypes) {
