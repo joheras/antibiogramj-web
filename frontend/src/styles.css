@@ -331,6 +331,11 @@ kbd { font: 0.85em ui-monospace, monospace; background: var(--surface-2); border
 .drive-panel .section-head { flex-wrap: wrap; }
 .drive-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
 .drive-inline { flex-basis: 100%; margin: 4px 0 0; font-size: 0.85rem; }
+.drive-share { text-align: left; padding: 14px 16px; }
+.drive-share h3 { margin: 0 0 6px; }
+.drive-share h4 { margin: 12px 0 4px; }
+.share-list { margin: 0; padding-left: 18px; }
+.share-list li { margin: 3px 0; }
 .tag-warn { background: var(--i-bg); color: var(--i-fg); margin-left: 6px; }
 .inbox-target { margin-bottom: 14px; max-width: 520px; }
 .inbox-section { margin-bottom: 18px; }

@@ -1,6 +1,7 @@
 // Checks the Google Drive client and sync steps (src/browser/drive.ts) against an in-memory fake of the
 // Drive REST API v3 behind a mocked fetch: queries, multipart uploads, retries, error mapping, folders,
-// per-experiment backups with conflict detection, idempotent phone captures and the inbox.
+// per-experiment backups with conflict detection, idempotent phone captures and the inbox; and the sync of
+// experiments between computers and with other people (src/browser/sync.ts) against an in-memory store.
 //   node --experimental-strip-types --no-warnings scripts/test-drive.mts
 import assert from "node:assert/strict";
 process.env.TZ = "UTC"; // file names use the local time
@@ -8,9 +9,16 @@ import {
   DriveClient, DriveError, ensureFolders, listBackups, listInbox, markProcessed, quote, saveExperiment, saveFullBackup,
   uploadCapture, type CaptureUpload, type DriveFile,
 } from "../src/browser/drive.ts";
+import {
+  backupHash, experimentHash, summary, syncExperiments, type LocalExperiment, type LocalStore, type SyncOptions, type SyncState,
+} from "../src/browser/sync.ts";
 
 // ------------------------------------------------------------------ fake Drive
-interface FakeFile extends DriveFile { content: string; trashed: boolean }
+interface FakeFile extends DriveFile {
+  content: string; trashed: boolean;
+  /** Token of the account that created it, and the other accounts' roles (opened with the Picker when ``picked``). */
+  owner: string; roles: Map<string, { role: string; picked: boolean; email: string; pid: string }>;
+}
 
 class FakeDrive {
   files = new Map<string, FakeFile>();
@@ -19,10 +27,12 @@ class FakeDrive {
   failures: { status: number; body?: unknown; network?: boolean }[] = [];
   seq = 0;
   token = "tok";
+  /** Account (token) of each e-mail address, for sharing. */
+  accounts = new Map<string, string>([["lab@example.org", "tok"]]);
 
   add(f: Partial<FakeFile> & { name: string }): FakeFile {
     const file: FakeFile = { id: `f${++this.seq}`, mimeType: "application/json", parents: [], appProperties: {}, content: "",
-      trashed: false, version: "1", createdTime: new Date(Date.UTC(2026, 0, 1, 0, 0, this.seq)).toISOString(), ...f } as FakeFile;
+      trashed: false, version: "1", owner: this.token, roles: new Map(), createdTime: new Date(Date.UTC(2026, 0, 1, 0, 0, this.seq)).toISOString(), ...f } as FakeFile;
     file.modifiedTime = file.createdTime;
     this.files.set(file.id, file);
     return file;
@@ -41,9 +51,23 @@ class FakeDrive {
     return true;
   }
 
-  public(f: FakeFile): DriveFile {
-    const { content: _c, trashed: _t, ...rest } = f;
-    return { ...rest, size: String(f.content.length) };
+  public(f: FakeFile, who = this.token): DriveFile {
+    const { content: _c, trashed: _t, owner: _o, roles: _r, ...rest } = f;
+    const role = f.owner === who ? "owner" : f.roles.get(who)?.role;
+    return { ...rest, size: String(f.content.length), ownedByMe: f.owner === who,
+      capabilities: { canEdit: role === "owner" || role === "writer", canShare: role === "owner" || role === "writer" } };
+  }
+
+  /** drive.file: an account sees the files it created and the ones it opened with the Picker. */
+  visible(f: FakeFile, who: string) {
+    return f.owner === who || !!f.roles.get(who)?.picked;
+  }
+
+  /** The recipient chooses the file in the Google Picker. */
+  pick(id: string, who: string) {
+    const r = this.files.get(id)!.roles.get(who);
+    assert.ok(r, "the file was shared with this account");
+    r.picked = true;
   }
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
@@ -53,14 +77,41 @@ class FakeDrive {
     const failure = this.failures.shift();
     if (failure?.network) throw new TypeError("Failed to fetch");
     if (failure) return Response.json(failure.body ?? {}, { status: failure.status });
-    assert.equal((init.headers as Record<string, string>).Authorization, `Bearer ${this.token}`);
+    const auth = (init.headers as Record<string, string>).Authorization;
+    assert.ok([...this.accounts.values()].some((t) => auth === `Bearer ${t}`), "a known token");
+    const who = auth.slice(7);
     const json = (b: unknown, status = 200) => Response.json(b, { status });
     const path = url.pathname;
+    const pub = (f: FakeFile) => this.public(f, who);
+    const denied = () => json({ error: { code: 403, message: "The user does not have sufficient permissions for this file.", errors: [{ reason: "insufficientFilePermissions" }] } }, 403);
+    const perm = /^\/drive\/v3\/files\/([^/]+)\/permissions(?:\/([^/]+))?$/.exec(path);
+    if (perm) {
+      const f = this.files.get(perm[1]);
+      if (!f || !this.visible(f, who)) return json({ error: { code: 404, message: "File not found" } }, 404);
+      if (method === "GET") {
+        return json({ permissions: [{ id: "owner", type: "user", role: "owner", emailAddress: "owner@example.org" },
+          ...[...f.roles.values()].map((r) => ({ id: r.pid, type: "user", role: r.role, emailAddress: r.email }))] });
+      }
+      if (f.owner !== who) return denied();
+      if (method === "POST") {
+        const body = JSON.parse(String(init.body));
+        const token = this.accounts.get(body.emailAddress);
+        if (!token) return json({ error: { code: 400, message: "Bad Request. User message: \"not a Google account\"", errors: [{ reason: "invalidSharingRequest" }] } }, 400);
+        const r = { role: body.role, picked: f.roles.get(token)?.picked ?? false, email: body.emailAddress, pid: `p-${token}` };
+        f.roles.set(token, r);
+        return json({ id: r.pid, type: "user", role: r.role, emailAddress: r.email });
+      }
+      if (method === "DELETE") {
+        for (const [t, r] of f.roles) if (r.pid === perm[2]) f.roles.delete(t);
+        return new Response(null, { status: 204 });
+      }
+    }
 
     if (path === "/drive/v3/about") return json({ user: { emailAddress: "lab@example.org", displayName: "Lab" } });
     if (path === "/drive/v3/files" && method === "GET") {
       const q = url.searchParams.get("q") ?? "";
-      let found = [...this.files.values()].filter((f) => this.matches(f, q));
+      const all = [...this.files.values()].filter((f) => this.visible(f, who) && this.matches(f, q));
+      let found = all;
       const order = url.searchParams.get("orderBy") ?? "";
       found.sort((a, b) => a.createdTime!.localeCompare(b.createdTime!));
       if (/desc/.test(order)) found.reverse();
@@ -68,11 +119,11 @@ class FakeDrive {
       const start = Number(url.searchParams.get("pageToken") ?? 0);
       const page = found.slice(start, start + 2);
       found = page;
-      return json({ files: page.map((f) => this.public(f)), nextPageToken: start + 2 < [...this.files.values()].filter((f) => this.matches(f, q)).length ? String(start + 2) : undefined });
+      return json({ files: page.map(pub), nextPageToken: start + 2 < all.length ? String(start + 2) : undefined });
     }
     if (path === "/drive/v3/files" && method === "POST") {
       const meta = JSON.parse(String(init.body));
-      return json(this.public(this.add({ ...meta })));
+      return json(pub(this.add({ ...meta, owner: who })));
     }
     const upload = /^\/upload\/drive\/v3\/files(?:\/([^/]+))?$/.exec(path);
     if (upload) {
@@ -87,32 +138,32 @@ class FakeDrive {
       const mediaType = /Content-Type: ([^\r\n]+)/.exec(parts[1])![1];
       if (upload[1]) {
         const f = this.files.get(upload[1]);
-        if (!f) return json({ error: { code: 404, message: "File not found" } }, 404);
+        if (!f || !this.visible(f, who)) return json({ error: { code: 404, message: "File not found" } }, 404);
+        if (!pub(f).capabilities!.canEdit) return denied();
         Object.assign(f, { content: mediaPart, version: String(Number(f.version) + 1), name: meta.name ?? f.name,
           appProperties: { ...f.appProperties, ...meta.appProperties }, mimeType: mediaType });
-        return json(this.public(f));
+        return json(pub(f));
       }
-      return json(this.public(this.add({ ...meta, mimeType: mediaType, content: mediaPart })));
+      return json(pub(this.add({ ...meta, mimeType: mediaType, content: mediaPart, owner: who })));
     }
     const one = /^\/drive\/v3\/files\/([^/]+)$/.exec(path);
     if (one) {
       const f = this.files.get(decodeURIComponent(one[1]));
-      if (!f || f.trashed) return json({ error: { code: 404, message: "File not found", errors: [{ reason: "notFound" }] } }, 404);
-      if (method === "GET") return url.searchParams.get("alt") === "media" ? new Response(f.content) : json(this.public(f));
+      if (!f || f.trashed || !this.visible(f, who)) return json({ error: { code: 404, message: "File not found", errors: [{ reason: "notFound" }] } }, 404);
+      if (method === "GET") return url.searchParams.get("alt") === "media" ? new Response(f.content) : json(pub(f));
       if (method === "PATCH") {
         const add = url.searchParams.get("addParents"), remove = url.searchParams.get("removeParents");
         if (remove && !f.parents!.includes(remove)) return json({ error: { code: 400, message: "not in parent" } }, 400);
         f.parents = [...f.parents!.filter((p) => p !== remove), ...(add ? [add] : [])];
         f.version = String(Number(f.version) + 1);
-        return json(this.public(f));
+        return json(pub(f));
       }
     }
     return json({ error: { code: 400, message: `unexpected ${method} ${path}` } }, 400);
   };
 }
 
-function setup(attempts = 3) {
-  const drive = new FakeDrive();
+function setup(attempts = 3, drive = new FakeDrive()) {
   let authErrors = 0;
   const sleeps: number[] = [];
   const client = new DriveClient({
@@ -304,6 +355,350 @@ await test("the inbox lists complete captures and processed ones move to Process
   drive.files.get(a.meta.image)!.trashed = true;
   await markProcessed(client, f, { sidecarId: a.sidecar.id, image: a.meta.image, original: null });
   assert.deepEqual(drive.files.get(a.sidecar.id)!.parents, [f.processed]);
+});
+
+// ------------------------------------------------------------------ sync of experiments
+type Rec = Record<string, unknown>;
+interface Backup { format: string; version: number; experiments: Rec[]; antibiograms: Rec[]; plates: Rec[]; templates: Rec[]; blobs: Record<string, string> }
+
+/** One browser's experiments, kept as backups of one experiment with local ids (like IndexedDB). */
+class FakeStore implements LocalStore {
+  exps = new Map<number, Backup>();
+  seq = 100;
+  constructor(seqStart: number) { this.seq = seqStart; }
+
+  /** Stores a backup giving it this browser's own ids and image keys (as importBackupFile does). */
+  private put(b: Backup, id = ++this.seq): number {
+    const a = new Map<unknown, number>();
+    const copy: Backup = { ...b, experiments: [{ ...b.experiments[0], id }], templates: [], blobs: {},
+      antibiograms: b.antibiograms.map((x) => { const nid = ++this.seq; a.set(x.id, nid); return { ...x, id: nid, experiment_id: id }; }),
+      plates: b.plates.map((p) => {
+        const k = `k${++this.seq}`;
+        return { ...p, id: ++this.seq, experiment_id: id, antibiogram_id: a.get(p.antibiogram_id), image_key: k, annotated_key: `${k}a` };
+      }) };
+    for (const p of copy.plates) {
+      const old = b.plates.find((x) => x.created_at === p.created_at)!;
+      copy.blobs[p.image_key as string] = b.blobs[old.image_key as string];
+    }
+    this.exps.set(id, copy);
+    return id;
+  }
+
+  create(name: string, uid: string): number {
+    return this.put({ format: "antibiogramj-backup", version: 1, templates: [], blobs: {}, antibiograms: [], plates: [],
+      experiments: [{ id: 1, uid, name, comments: "", standard_id: 1, created_at: "2026-11-01T10:00:00Z" }] });
+  }
+
+  addPlate(id: number, label: string) {
+    const b = this.exps.get(id)!;
+    const ab = b.antibiograms[0] ?? (() => { const x = { id: ++this.seq, experiment_id: id, genus: "Escherichia", species: "coli", family_id: 3 }; b.antibiograms.push(x); return x; })();
+    const key = `k${++this.seq}`;
+    b.plates.push({ id: ++this.seq, experiment_id: id, antibiogram_id: ab.id, created_at: `2026-11-02T${label}`, image_key: key, annotated_key: `${key}a`,
+      measurements: [{ antibiotic_id: 7, diameter_mm: 21.5, category: "S" }] });
+    b.blobs[key] = `data:image/png;base64,${label}`;
+  }
+
+  byUid(uid: string) { return [...this.exps.entries()].find(([, b]) => b.experiments[0].uid === uid)?.[0]; }
+  names() { return [...this.exps.values()].map((b) => b.experiments[0].name as string).sort(); }
+  plates(uid: string) { return this.exps.get(this.byUid(uid)!)!.plates.length; }
+
+  async list(): Promise<LocalExperiment[]> {
+    return Promise.all([...this.exps.entries()].map(async ([id, b]) => ({
+      id, uid: b.experiments[0].uid as string, name: b.experiments[0].name as string,
+      hash: await experimentHash({ experiment: b.experiments[0], antibiograms: b.antibiograms, plates: b.plates }),
+    })));
+  }
+  async export(id: number) {
+    const b = this.exps.get(id)!;
+    return { blob: blob(JSON.stringify(b)), hash: await backupHash(b) };
+  }
+  private async hashOf(id: number) { return (await this.list()).find((e) => e.id === id)!.hash; }
+  async add(file: Blob) {
+    const b = JSON.parse(await file.text()) as Backup;
+    assert.equal(b.format, "antibiogramj-backup");
+    assert.ok(!this.byUid(b.experiments[0].uid as string), "sync never adds a second experiment with the same uid");
+    return this.hashOf(this.put(b));
+  }
+  async replace(id: number, file: Blob) {
+    assert.ok(this.exps.has(id));
+    return this.hashOf(this.put(JSON.parse(await file.text()), id));
+  }
+  async remove(id: number) { this.exps.delete(id); }
+  async detach(id: number, name: string) {
+    const e = this.exps.get(id)!.experiments[0];
+    e.uid = `${e.uid}-copy${++this.seq}`;
+    e.name = name;
+  }
+}
+
+/** A browser with a Google account: its experiments, its sync state and its Drive client. */
+function computer(drive: FakeDrive, token: string, seq: number, device: string) {
+  const client = new DriveClient({ getToken: async () => token, fetch: drive.fetch as typeof fetch, sleep: async () => undefined, attempts: 1, isOnline: () => true });
+  const store = new FakeStore(seq);
+  const state: SyncState = {};
+  const ignored = new Set<string>();
+  let folder = "";
+  const sync = async (o: Partial<SyncOptions> = {}) => {
+    folder ||= await client.folder("Sync", await client.folder("AntibiogramJ", "root"));
+    return syncExperiments(client, folder, store, state, { device, all: true, ignored, now: new Date("2026-11-30T12:00:00Z"), ...o });
+  };
+  return { client, store, state, ignored, sync };
+}
+
+const kinds = (r: { events: { kind: string }[] }) => r.events.map((e) => e.kind).sort();
+const syncFiles = (drive: FakeDrive) => [...drive.files.values()].filter((f) => f.appProperties?.aj === "sync");
+
+await test("the content hash ignores local ids, image keys and field order, and changes with the content", async () => {
+  const a = new FakeStore(0), b = new FakeStore(500);
+  const id = a.create("Run 1", "u-1");
+  a.addPlate(id, "10:00");
+  const exported = JSON.parse(await (await a.export(id)).blob.text());
+  await b.add(blob(JSON.stringify({ ...exported, experiments: [Object.fromEntries(Object.entries(exported.experiments[0]).reverse())] })));
+  const [la] = await a.list(), [lb] = await b.list();
+  assert.notEqual(la.id, lb.id);
+  assert.equal(la.hash, lb.hash);
+  assert.equal(la.hash, (await a.export(id)).hash, "the hash of the exported file is the hash of the local records");
+  a.addPlate(id, "11:00");
+  assert.notEqual((await a.list())[0].hash, la.hash);
+});
+
+await test("sync: two computers of the same account see and continue the same experiments", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  const id = A.store.create("Hospital A / 2026", "u-1");
+  A.store.addPlate(id, "10:00");
+  assert.deepEqual(kinds(await A.sync()), ["uploaded"]);
+  const [file] = syncFiles(drive);
+  assert.equal(file.name, "Hospital A 2026.antibiogramj.json");
+  assert.equal(file.appProperties!.uid, "u-1");
+  assert.equal(file.appProperties!.hash, (await A.store.list())[0].hash);
+  assert.deepEqual(kinds(await A.sync()), [], "nothing to do");
+  // The other computer downloads it, adds a plate and sends it back.
+  assert.deepEqual(kinds(await B.sync()), ["downloaded"]);
+  const bid = B.store.byUid("u-1")!;
+  B.store.addPlate(bid, "11:00");
+  const up = await B.sync();
+  assert.deepEqual(kinds(up), ["uploaded"]);
+  assert.equal(summary(up), "1 sent to Drive");
+  assert.equal(syncFiles(drive).length, 1, "the same file is updated");
+  // The first computer gets the change in place (same local id).
+  const r = await A.sync();
+  assert.deepEqual(kinds(r), ["updated"]);
+  assert.equal(A.store.byUid("u-1"), id);
+  assert.equal(A.store.plates("u-1"), 2);
+  // Deleting it on one computer deletes it on the other: the file becomes a tombstone.
+  await A.store.remove(id);
+  assert.deepEqual(kinds(await A.sync()), ["deletedInDrive"]);
+  assert.equal(file.appProperties!.deleted, "1");
+  assert.match(file.name, /\(deleted\)/);
+  assert.equal(JSON.parse(file.content).format, "antibiogramj-deleted");
+  assert.deepEqual(kinds(await B.sync()), ["deleted"]);
+  assert.equal(B.store.exps.size, 0);
+  assert.deepEqual(Object.keys(B.state), []);
+  assert.deepEqual(kinds(await A.sync()), [], "the tombstone is not downloaded");
+});
+
+await test("sync: an experiment changed on two computers keeps both versions", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  const id = A.store.create("Run 7", "u-7");
+  await A.sync();
+  await B.sync();
+  A.store.addPlate(id, "10:00");
+  B.store.addPlate(B.store.byUid("u-7")!, "12:00");
+  await B.sync();
+  const r = await A.sync();
+  assert.deepEqual(kinds(r), ["conflict", "uploaded"], "the conflict copy is uploaded as a new experiment");
+  assert.equal(r.events.find((e) => e.kind === "conflict")!.copy, "Run 7 (conflict copy, Linux computer 2026-11-30 12h00)");
+  assert.deepEqual(A.store.names(), ["Run 7", "Run 7 (conflict copy, Linux computer 2026-11-30 12h00)"]);
+  // The Drive (Mac) version is now "Run 7" here; this computer's plate is in the copy.
+  const kept = JSON.parse(await (await A.store.export(A.store.byUid("u-7")!)).blob.text());
+  assert.deepEqual(kept.plates.map((p: Rec) => p.created_at), ["2026-11-02T12:00"]);
+  assert.equal(A.store.byUid("u-7") === id, false, "the edited experiment (open page) became the copy");
+  assert.deepEqual(kinds(await B.sync()), ["downloaded"]);
+  assert.deepEqual(B.store.names(), A.store.names());
+  assert.deepEqual(kinds(await A.sync()), []);
+  assert.deepEqual(kinds(await B.sync()), []);
+});
+
+await test("sync: an edit wins over a deletion made elsewhere", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  const id = A.store.create("Run 9", "u-9");
+  await A.sync();
+  await B.sync();
+  // B edits while A deletes, B syncs first: A gets it back.
+  B.store.addPlate(B.store.byUid("u-9")!, "10:00");
+  await A.store.remove(id);
+  await B.sync();
+  assert.deepEqual(kinds(await A.sync()), ["downloaded"]);
+  // A deletes and syncs first; B had edited meanwhile: the experiment comes back for everybody.
+  await A.store.remove(A.store.byUid("u-9")!);
+  assert.deepEqual(kinds(await A.sync()), ["deletedInDrive"]);
+  B.store.addPlate(B.store.byUid("u-9")!, "11:00");
+  assert.deepEqual(kinds(await B.sync()), ["restored"]);
+  assert.equal(syncFiles(drive)[0].appProperties!.deleted, "0");
+  assert.deepEqual(kinds(await A.sync()), ["downloaded"]);
+  assert.equal(A.store.plates("u-9"), 2);
+});
+
+await test("sync: a computer that already has the same experiments links them without transfers", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  const id = A.store.create("Run 3", "u-3");
+  A.store.addPlate(id, "10:00");
+  // B got it earlier from a backup file.
+  await B.store.add((await A.store.export(id)).blob);
+  await A.sync();
+  const before = drive.requests.length;
+  assert.deepEqual(kinds(await B.sync()), []);
+  assert.ok(!drive.requests.slice(before).some((q) => q.url.includes("alt=media") || q.url.includes("/upload/")), "no download or upload");
+  assert.ok(B.state["u-3"]);
+  // A file removed from Drive by hand is created again (nothing is lost).
+  syncFiles(drive)[0].trashed = true;
+  assert.deepEqual(kinds(await B.sync()), ["uploaded"]);
+});
+
+await test("sync: with 'sync all' off only the linked experiments are synced", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer");
+  const one = A.store.create("Shared run", "u-s"), other = A.store.create("Private run", "u-p");
+  assert.deepEqual(kinds(await A.sync({ all: false })), []);
+  assert.deepEqual(kinds(await A.sync({ all: false, only: "u-s" })), ["uploaded"]);
+  assert.equal(A.state["u-s"].keep, true);
+  A.store.addPlate(one, "10:00");
+  A.store.addPlate(other, "10:00");
+  assert.deepEqual(kinds(await A.sync({ all: false })), ["uploaded"]);
+  assert.deepEqual(syncFiles(drive).map((f) => f.appProperties!.uid), ["u-s"]);
+});
+
+await test("sharing: the recipient opens the experiment with the Picker and follows the owner's changes", async () => {
+  const drive = new FakeDrive();
+  drive.accounts.set("colleague@example.org", "tok2");
+  const A = computer(drive, "tok", 0, "Linux computer"), C = computer(drive, "tok2", 1000, "Windows computer");
+  const id = A.store.create("Outbreak ward 3", "u-o");
+  A.store.addPlate(id, "10:00");
+  await A.sync({ all: false, only: "u-o" });
+  const fileId = A.state["u-o"].fileId;
+  // A non-Google address is refused with a clear message.
+  await assert.rejects(A.client.share(fileId, "someone@nowhere.test", "reader"), (e: unknown) => e instanceof DriveError && /cannot share with this address/.test(e.message));
+  const p = await A.client.share(fileId, "colleague@example.org", "reader", "Please check plate 2", true);
+  assert.equal(p.role, "reader");
+  const shareReq = drive.requests.findLast((q) => q.method === "POST" && q.url.includes("/permissions"))!;
+  assert.equal(new URL(shareReq.url).searchParams.get("emailMessage"), "Please check plate 2");
+  assert.deepEqual((await A.client.permissions(fileId)).map((x) => x.role), ["owner", "reader"]);
+  // drive.file: until it is chosen in the Picker, the colleague's app cannot see it.
+  assert.deepEqual(kinds(await C.sync()), []);
+  drive.pick(fileId, "tok2");
+  assert.deepEqual(kinds(await C.sync({ all: false, only: "u-o" })), ["downloaded"]);
+  assert.equal(C.state["u-o"].keep, true);
+  // The owner's changes reach the colleague even with 'sync all' off.
+  A.store.addPlate(id, "11:00");
+  await A.sync({ all: false });
+  assert.deepEqual(kinds(await C.sync({ all: false })), ["updated"]);
+  assert.equal(C.store.plates("u-o"), 2);
+  // Read-only: the colleague's own edit stays in a copy of theirs; the shared file is untouched.
+  C.store.addPlate(C.store.byUid("u-o")!, "12:00");
+  const r = await C.sync({ all: false });
+  assert.deepEqual(kinds(r), ["conflict"]);
+  assert.match(r.events[0].copy!, /^Outbreak ward 3 \(my copy, Windows computer/);
+  assert.equal(JSON.parse(drive.files.get(fileId)!.content).plates.length, 2);
+  // Removing it from the colleague's browser does not delete it for the owner, and it is not downloaded again.
+  await C.store.remove(C.store.byUid("u-o")!);
+  assert.deepEqual(kinds(await C.sync()), ["unlinked", "uploaded"], "their copy is theirs (sync all on); the shared one is forgotten");
+  assert.ok(C.ignored.has(fileId));
+  assert.equal(drive.files.get(fileId)!.appProperties!.deleted, "0");
+  assert.deepEqual(kinds(await C.sync()), []);
+  // The copy went to the colleague's own Drive, not to the owner's.
+  assert.equal(syncFiles(drive).filter((f) => f.owner === "tok2").length, 1);
+  // Access removed: the owner's file disappears from the colleague's list.
+  await A.client.unshare(fileId, "p-tok2");
+  assert.deepEqual((await A.client.permissions(fileId)).map((x) => x.role), ["owner"]);
+});
+
+await test("sharing: an editor's changes go back to the owner; the owner's deletion leaves the editor a copy", async () => {
+  const drive = new FakeDrive();
+  drive.accounts.set("colleague@example.org", "tok2");
+  const A = computer(drive, "tok", 0, "Linux computer"), C = computer(drive, "tok2", 1000, "Windows computer");
+  const id = A.store.create("Joint study", "u-j");
+  await A.sync({ all: false, only: "u-j" });
+  const fileId = A.state["u-j"].fileId;
+  await A.client.share(fileId, "colleague@example.org", "writer", "", false);
+  drive.pick(fileId, "tok2");
+  await C.sync({ all: false, only: "u-j" });
+  C.store.addPlate(C.store.byUid("u-j")!, "09:00");
+  assert.deepEqual(kinds(await C.sync({ all: false })), ["uploaded"]);
+  assert.equal(syncFiles(drive).length, 1, "written to the owner's file");
+  assert.deepEqual(kinds(await A.sync({ all: false })), ["updated"]);
+  assert.equal(A.store.plates("u-j"), 1);
+  await A.store.remove(id);
+  assert.deepEqual(kinds(await A.sync({ all: false })), ["deletedInDrive"]);
+  assert.deepEqual(kinds(await C.sync({ all: false })), ["detached"]);
+  assert.equal(C.store.exps.size, 1, "the editor keeps the experiment as their own");
+  assert.notEqual([...C.store.exps.values()][0].experiments[0].uid, "u-j");
+});
+
+await test("sync: a file whose declared hash is not exact (another app version) does not cause false conflicts", async () => {
+  const drive = new FakeDrive();
+  drive.accounts.set("colleague@example.org", "tok2");
+  const A = computer(drive, "tok", 0, "Linux computer"), C = computer(drive, "tok2", 1000, "Windows computer");
+  A.store.addPlate(A.store.create("Run 5", "u-5"), "10:00");
+  await A.sync({ only: "u-5" });
+  const file = syncFiles(drive)[0];
+  file.appProperties!.hash = "hash-of-another-version";
+  await A.client.share(file.id, "colleague@example.org", "reader", "", false);
+  drive.pick(file.id, "tok2");
+  assert.deepEqual(kinds(await C.sync({ all: false, only: "u-5" })), ["downloaded"]);
+  assert.deepEqual(kinds(await C.sync({ all: false })), [], "read-only and unchanged: no 'my copy'");
+  assert.equal(C.store.exps.size, 1);
+});
+
+await test("sync: a file written by another computer during the sync is not overwritten", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  const id = A.store.create("Run 8", "u-8");
+  await A.sync();
+  await B.sync();
+  A.store.addPlate(id, "10:00");
+  B.store.addPlate(B.store.byUid("u-8")!, "11:00");
+  // B uploads between A's listing and A's upload.
+  const realFetch = drive.fetch;
+  let raced = false;
+  (A.client as unknown as { opts: { fetch: typeof fetch } }).opts.fetch = (async (u: string, init?: RequestInit) => {
+    if (!raced && /\/files\/f\d+\?fields/.test(String(u))) { raced = true; await B.sync(); }
+    return realFetch(u, init);
+  }) as typeof fetch;
+  const r = await A.sync();
+  assert.equal(r.errors.length, 1);
+  assert.deepEqual(kinds(r), []);
+  assert.deepEqual(JSON.parse(syncFiles(drive)[0].content).plates.map((p: Rec) => p.created_at), ["2026-11-02T11:00"], "B's upload is kept");
+  assert.deepEqual(kinds(await A.sync()), ["conflict", "uploaded"], "next time it is a normal conflict");
+});
+
+await test("sync: failures of one experiment are reported, connection failures stop and are retried later", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer");
+  A.store.create("One", "u-a");
+  A.store.create("Two", "u-b");
+  await A.sync(); // folders
+  A.store.addPlate(A.store.byUid("u-a")!, "10:00");
+  A.store.addPlate(A.store.byUid("u-b")!, "10:00");
+  // The first upload is refused (e.g. a file locked by a Drive policy), the second goes through.
+  const realFetch = drive.fetch;
+  let refused = false;
+  (A.client as unknown as { opts: { fetch: typeof fetch } }).opts.fetch = (async (u: string, init?: RequestInit) => {
+    if (String(u).includes("/upload/") && !refused) { refused = true; return Response.json({ error: { code: 403, message: "locked" } }, { status: 403 }); }
+    return realFetch(u, init);
+  }) as typeof fetch;
+  const r = await A.sync();
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0].message, /locked/);
+  assert.deepEqual(kinds(r), ["uploaded"]);
+  assert.deepEqual(kinds(await A.sync()), ["uploaded"], "retried next time");
+  // Offline: the sync stops with an error the caller shows; the state keeps what was done.
+  A.store.addPlate(A.store.byUid("u-a")!, "11:00");
+  (A.client as unknown as { opts: { isOnline: () => boolean } }).opts.isOnline = () => false;
+  await assert.rejects(A.sync(), (e: unknown) => e instanceof DriveError && e.kind === "offline");
 });
 
 console.log(`\n${passed} tests passed`);
