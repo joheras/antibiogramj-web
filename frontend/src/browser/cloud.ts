@@ -125,6 +125,9 @@ export function disconnect() {
 
 const connected = () => auth.authState().status === "connected";
 
+// A token renewed at a click: send whatever waited while it was expired.
+auth.onRenewed(() => { void flushAll(); });
+
 async function flushAll() {
   await processOutbox();
   if (autosaveEnabled()) await flushDirty();

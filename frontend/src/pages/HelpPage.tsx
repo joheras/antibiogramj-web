@@ -485,8 +485,9 @@ export default function HelpPage() {
                 <li>If the same experiment was changed on two computers before they synced, both versions are kept: the
                   one in Drive keeps the name and yours is added as <i>"… (conflict copy, computer, date)"</i>. Delete the
                   one you do not need. An experiment deleted on one computer but changed on another comes back.</li>
-                <li>The Google session lasts about an hour; after that click <b>Reconnect</b>. Changes made meanwhile are
-                  sent then.</li>
+                <li>The Google session lasts about an hour. It is renewed by itself the next time you click or type in
+                  AntibiogramJ near the end of that hour: a Google window may open and close by itself. If the browser
+                  blocks it, click <b>Reconnect</b> (and allow pop-ups for this site). Changes made meanwhile are sent then.</li>
               </ul>
               <h3>Share an experiment with a colleague</h3>
               <ol>

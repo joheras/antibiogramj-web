@@ -17,8 +17,15 @@ The **Inbox** also has a local import queue (no cloud) for photos copied to the 
 
 * Sign-in: [Google Identity Services](https://developers.google.com/identity/oauth2/web/guides/use-token-model)
   token client. `accounts.google.com/gsi/client` is loaded only when the user clicks *Connect Google Drive*.
-  The access token (≈1 h) is kept in memory only; when it expires the app asks the user to reconnect and keeps
-  pending work (auto-saves, photo uploads) queued.
+  The access token (≈1 h) is kept in memory only. It is **renewed at the user's next click or key press** from
+  5 minutes before it expires (or once it has expired): a capturing `click`/`keydown` listener calls
+  `requestAccessToken({ prompt: "", login_hint })` synchronously inside the gesture, as browsers only allow
+  Google's pop-up there (it opens and closes by itself); Drive calls started by that click wait for the new token,
+  and what was queued is sent after it. A silent renewal without any pop-up is not possible on a static site (the
+  token model has no refresh tokens and no hidden-iframe flow; refresh tokens need the authorization-code flow
+  with a client secret on a server). If the pop-up is blocked or closed, renewal stops (no repeated pop-ups) and
+  the app asks the user to **Reconnect**, keeping pending work (auto-saves, photo uploads) queued. After a page
+  reload the user connects again (the e-mail used as login hint is not stored).
 * Scope: `https://www.googleapis.com/auth/drive.file` only (non-sensitive): the app sees only files it created
   and files the user chooses in the Google Picker.
 * Drive REST API v3 from the browser (`src/browser/drive.ts`, sync engine `src/browser/sync.ts`, both tested by
