@@ -528,6 +528,11 @@ export default function HelpPage() {
           <section id="faq" className="card faq">
             <h2>FAQ and troubleshooting</h2>
             <details>
+              <summary>Dark mode</summary>
+              <p>The button at the right of the top bar chooses the colours: <b>◐</b> as the system (light or dark,
+                the default), <b>☀</b> always light, <b>☾</b> always dark. The choice is kept in this browser.</p>
+            </details>
+            <details>
               <summary>An antibiotic code is not recognised or is wrong</summary>
               <p>Choose the right antibiotic in step 4, or one of the <b>Read as</b> suggestions. Recognition depends on
                 the codes being sharp and readable: take the photo in focus, without glare on the disks, and avoid

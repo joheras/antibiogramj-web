@@ -38,6 +38,7 @@ It comes in two flavours built from the same React frontend:
 | – | **Reinterpretation** of an experiment with another standard or version, keeping the original results (see below) |
 | – | **Custom antibiotics** with breakpoints of the lab (manual or Excel import), **blank disks**, and the same antibiotic on several disks (see below) |
 | Desktop only | **Phones and tablets**: touch editing (pinch-zoom, larger handles), camera capture, compact layout; the browser version installs as an app (PWA) and works offline |
+| – | **Dark mode**: follows the system, or always light / dark with the button of the top bar (`src/theme.tsx`, kept in this browser) |
 | – | Browser version: optional **Google Drive** backups, **sync between computers**, **sharing experiments** with other Google accounts, and a **phone → computer** flow (Capture on the phone, Inbox on the computer); local multi-photo import queue |
 
 Not yet ported: searches (by antibiotic / strains / antibiograms), editable abbreviations, loading new standards

@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes } from "react-router-dom";
 import { api, ApiError, MODE, type User } from "./api";
 import { applyUpdate, promptInstall, usePwa } from "./pwa";
+import { ThemeToggle } from "./theme";
 import { type Catalog, SessionContext } from "./session";
 import AuthPage from "./pages/AuthPage";
 import ExperimentsPage from "./pages/ExperimentsPage";
@@ -63,6 +64,7 @@ export default function App() {
           <div className="topbar-user">
             <Link to="/antibiotics" className="topbar-link" title="Your own antibiotics and breakpoints">Antibiotics</Link>
             <Link to="/help" className="topbar-link">Help</Link>
+            <ThemeToggle />
             <span title={user.email}>{user.name || user.email}{user.lab && <span className="muted"> · {user.lab}</span>}</span>
             <button className="ghost" onClick={logout}>Sign out</button>
           </div>
@@ -73,6 +75,7 @@ export default function App() {
             <Link to="/inbox" className="topbar-link" title="Photos waiting to be analysed">Inbox</Link>
             <Link to="/antibiotics" className="topbar-link" title="Your own antibiotics and breakpoints">Antibiotics</Link>
             <Link to="/help" className="topbar-link">Help</Link>
+            <ThemeToggle />
             <span className="tag topbar-offline" title="Images and results are stored in this browser; they are only sent to your own Google Drive if you connect it.">Data stays in this browser</span>
           </div>
         )}
