@@ -6,7 +6,7 @@
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
-const FILE_FIELDS = "id,name,mimeType,size,createdTime,modifiedTime,version,parents,appProperties,webViewLink,ownedByMe,capabilities(canEdit,canShare)";
+const FILE_FIELDS = "id,name,mimeType,size,createdTime,modifiedTime,version,parents,appProperties,webViewLink,ownedByMe,capabilities(canEdit,canShare),sharingUser(displayName,emailAddress)";
 
 export type DriveErrorKind = "auth" | "offline" | "quota" | "rateLimit" | "notFound" | "permission" | "other";
 
@@ -23,6 +23,8 @@ export class DriveError extends Error {
 export interface DriveFile {
   id: string; name: string; mimeType: string; size?: string; createdTime?: string; modifiedTime?: string;
   version?: string; parents?: string[]; appProperties?: Record<string, string>; webViewLink?: string;
+  /** Who shared the file with the user (files shared with them). */
+  sharingUser?: { displayName?: string; emailAddress?: string };
   /** False for files that someone else shared with this account (and the user opened with the Picker). */
   ownedByMe?: boolean; capabilities?: { canEdit?: boolean; canShare?: boolean };
 }
@@ -143,6 +145,13 @@ export class DriveClient {
     const params = new URLSearchParams({ addParents: addParent, removeParents: removeParent, fields: FILE_FIELDS });
     return this.json(`${API}/files/${encodeURIComponent(id)}?${params}`, {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+  }
+
+  /** Sets appProperties of a file (a null value removes that key); the content is not changed. */
+  setAppProperties(id: string, appProperties: Record<string, string | null>): Promise<DriveFile> {
+    return this.json(`${API}/files/${encodeURIComponent(id)}?fields=${FILE_FIELDS}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ appProperties }),
     });
   }
 

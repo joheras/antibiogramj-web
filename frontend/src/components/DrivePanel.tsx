@@ -2,9 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
-  autosaveEnabled, clearMessage, connect, describe, disconnect, driveConfigured, importDriveBackup, linkedCount,
-  listDriveBackups, openShared, pickerConfigured, previewDriveBackup, saveAllToDrive, saveExperimentToDrive, setAutosave,
-  setSyncAll, shareExperiment, sharing, stopSharing, syncAllEnabled, syncNow, useDrive, type BackupPreview, type DriveFile,
+  autosaveEnabled, clearMessage, connect, describe, disconnect, dismissInvitation, driveConfigured, importDriveBackup, linkedCount,
+  listDriveBackups, openInvitation, openShared, pickerConfigured, previewDriveBackup, saveAllToDrive, saveExperimentToDrive, setAutosave,
+  setShareNotices, setSyncAll, shareExperiment, shareNoticesEnabled, sharing, stopSharing, syncAllEnabled, syncNow, useDrive, type BackupPreview, type DriveFile,
   type ShareRole, type Sharing,
 } from "../browser/cloud";
 
@@ -22,6 +22,16 @@ export function DriveStatus() {
           <button className="small" onClick={reconnect}>Reconnect</button>
         </p>
       )}
+      {auth.status === "connected" && pickerConfigured && sync.invitations.map((i) => (
+        <p key={i.fileId} className="note drive-banner" role="status">
+          <b>{i.from}</b> shared the experiment “{i.name}” with you.{" "}
+          <button className="small primary" onClick={() => {
+            setError(null);
+            openInvitation(i.fileId).catch((e) => setError(describe(e)));
+          }}>Open it</button>{" "}
+          <button className="link small" onClick={() => dismissInvitation(i.fileId)} title="Hide this notice; you can still open it with Open shared experiment">Dismiss</button>
+        </p>
+      ))}
       {sync.busy && <p className="muted small">{sync.busy}</p>}
       {sync.message && (
         <p className={`${sync.message.kind === "ok" ? "ok" : sync.message.kind === "warn" ? "warn" : "error"} drive-banner`}>
@@ -80,6 +90,7 @@ export default function DrivePanel({ experimentCount, onImported }: { experiment
 
   const connectedOrExpired = auth.status === "connected" || auth.status === "expired";
   const syncAll = connectedOrExpired && syncAllEnabled();
+  const notices = connectedOrExpired && shareNoticesEnabled();
   const linked = connectedOrExpired ? linkedCount() : 0;
 
   const toggleSyncAll = (on: boolean) => {
@@ -149,6 +160,12 @@ export default function DrivePanel({ experimentCount, onImported }: { experiment
           Keep all experiments in sync with Google Drive, to use them on several computers
           {syncAll && sync.lastSync && <span className="muted"> (last sync {sync.lastSync.toLocaleTimeString()})</span>}
           {!syncAll && linked > 0 && <span className="muted"> ({linked} shared experiment(s) are kept in sync anyway)</span>}
+        </label>
+      )}
+      {connectedOrExpired && pickerConfigured && (
+        <label className="check small" title="Works for people who have already shared an experiment with you that you opened; the first one arrives by Google's e-mail">
+          <input type="checkbox" checked={notices} onChange={(e) => setShareNotices(e.target.checked).catch((err) => setError(describe(err)))} />
+          Tell me when someone shares another experiment with me
         </label>
       )}
       {connectedOrExpired && (

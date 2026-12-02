@@ -500,6 +500,11 @@ export default function HelpPage() {
                 <li>With <b>Can edit</b>, the plates your colleague adds reach you when you both sync. With <b>Can
                   view</b>, their changes stay in a <i>"my copy"</i> experiment of theirs. If they remove it, it disappears
                   only from their browser; if you delete it, they keep their copy.</li>
+                <li>Once your colleague has opened an experiment you shared, the next ones you share with them are also
+                  announced inside their AntibiogramJ, at the top of the page (<i>"… shared the experiment … with you.
+                  Open it"</i>), the next time their experiments sync. The first one only arrives by Google's e-mail:
+                  Google does not let AntibiogramJ see a shared file before the person chooses it. The notices can be
+                  turned off with <b>Tell me when someone shares another experiment with me</b>.</li>
                 <li>Share only sample codes, never patient-identifying data, and follow your institution's rules on
                   sharing data.</li>
               </ol>

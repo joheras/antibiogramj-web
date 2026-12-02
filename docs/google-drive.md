@@ -86,6 +86,18 @@ The **Inbox** also has a local import queue (no cloud) for photos copied to the 
   * Alternatives considered: broader scopes (`drive`, `drive.readonly`) are restricted/sensitive and need a
     security assessment; Drive's "Open with" integration needs the Drive UI integration and installing the app in
     each user's Drive; "anyone with the link" sharing is not offered because of the clinical nature of the data.
+* Notices of new shares (`invites.ts`): the recipient's app cannot discover a file shared with them before it is
+  picked, but it sees the files of the same person it already opened. So `shareExperiment` also writes an
+  invitation on the sharer's sync files that the recipient can already open (found with
+  `'me' in owners and ('<email>' in readers or '<email>' in writers)`): appProperties `inv0`…`inv4` =
+  `<recipient tag>|<file id>|<name>` (the last 5; the same experiment again replaces its invitation; 124 bytes per
+  key and value, so the name is shortened). The tag is the first 12 hex digits of SHA-256 of the lower-case
+  address: other people with access to that file (their apps read the same appProperties) do not see it, and the
+  address is not written. After each sync the recipient's app lists the sync files shared with them and shows the
+  invitations for its own tag whose file is not synced, ignored or dismissed (`aj.drive.dismissedInvites.<folder id>`)
+  as a banner with *Open it* (the Picker restricted to that file); on by default, `aj.drive.shareNotices.<folder id>`.
+  The first share from a person has no in-app notice (only Google's e-mail with the `#/?open=` link), and the notice
+  appears at the recipient's next sync (every 2 minutes while connected with something shared or synced).
 * Captures: photos are downscaled to 3000 px JPEG (the original can be added); the JSON sidecar (organism,
   strain, sample, notes, device, date, small thumbnail) is uploaded last and marks the capture complete. Uploads
   are queued in IndexedDB (`antibiogramj-capture` database) and retried when back online; interrupted uploads

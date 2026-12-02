@@ -16,13 +16,14 @@ import {
 } from "./drive";
 import * as auth from "./googleAuth";
 import localApi, { backupBlob, experimentRecords, experimentUid, experimentUids, importBackupFile, renewExperimentUid } from "./localApi";
+import { announceShare, invitationsFor, type Invitation } from "./invites";
 import { pickerConfigured, pickSharedFiles } from "./picker";
 import {
-  backupHash, experimentHash, summary, syncExperiments, syncInfo, type ExperimentRecords, type LocalStore, type SyncResult,
+  backupHash, experimentHash, listSyncFiles, summary, syncExperiments, syncInfo, type ExperimentRecords, type LocalStore, type SyncResult,
   type SyncState,
 } from "./sync";
 
-export { DriveError, pickerConfigured, type DriveFile, type InboxItem, type Permission, type ShareRole };
+export { DriveError, pickerConfigured, type DriveFile, type Invitation, type InboxItem, type Permission, type ShareRole };
 export const driveConfigured = !!auth.CLIENT_ID;
 
 const client = new DriveClient({ getToken: auth.getToken, onAuthError: auth.expire });
@@ -64,8 +65,10 @@ export interface SyncStatus {
   /** Increases when a sync changed the experiments of this browser (pages reload their lists). */
   revision: number;
   lastSync: Date | null;
+  /** Experiments shared with the user that are not in this browser yet (see invites.ts). */
+  invitations: Invitation[];
 }
-let status: SyncStatus = { dirty: load<number[]>(K_DIRTY, []).length, busy: null, message: null, revision: 0, lastSync: null };
+let status: SyncStatus = { dirty: load<number[]>(K_DIRTY, []).length, busy: null, message: null, revision: 0, lastSync: null, invitations: [] };
 const statusListeners = new Set<() => void>();
 function setStatus(patch: Partial<SyncStatus>) {
   status = { ...status, ...patch };
@@ -243,6 +246,8 @@ const account = () => { const a = auth.authState(); return a.status === "connect
 const kSyncAll = (key: string) => `aj.drive.syncAll.${key}`;
 const kSyncState = (key: string) => `aj.drive.syncState.${key}`;
 const kIgnored = (key: string) => `aj.drive.syncIgnored.${key}`;
+const kNotices = (key: string) => `aj.drive.shareNotices.${key}`;
+const kDismissed = (key: string) => `aj.drive.dismissedInvites.${key}`;
 /** Automatic syncs while connected (besides after saving a plate and on "Sync now"). */
 const SYNC_EVERY = 2 * 60_000;
 
@@ -343,6 +348,7 @@ export function syncNow(only?: string): Promise<SyncResult> {
           : r.events.length ? { kind: "ok", text: `Synced with Google Drive at ${new Date().toLocaleTimeString()}: ${summary(r)}.` }
             : status.message,
       });
+      await checkInvitations(key, state, ignored).catch(() => undefined);
       return r;
     } catch (e) {
       setStatus({ message: { kind: "error", text: `Sync with Google Drive failed: ${describe(e)}` }, lastSync: new Date() });
@@ -353,6 +359,39 @@ export function syncNow(only?: string): Promise<SyncResult> {
       setStatus({ busy: null });
     }
   });
+}
+
+// ------------------------------------------------------------ notices of experiments shared with the user
+/** Notices of new experiments shared with the user (on unless turned off; per Google account). */
+export const shareNoticesEnabled = () => !!account() && load<boolean>(kNotices(account()), true);
+
+export async function setShareNotices(on: boolean) {
+  const key = await accountId();
+  save(kNotices(key), on);
+  setStatus({ invitations: [] });
+  if (on) void syncNow().catch(() => undefined);
+}
+
+/** Looks for invitations on the files shared with the user (after each sync). */
+async function checkInvitations(key: string, state: SyncState, ignored: Set<string>) {
+  const a = auth.authState();
+  if (!shareNoticesEnabled() || a.status !== "connected") return setStatus({ invitations: [] });
+  const known = new Set([...Object.values(state).map((s) => s.fileId), ...ignored, ...load<string[]>(kDismissed(key), [])]);
+  setStatus({ invitations: await invitationsFor(await listSyncFiles(client), a.email, known) });
+}
+
+/** Hides a notice (the experiment can still be opened with "Open shared experiment"). */
+export function dismissInvitation(fileId: string) {
+  const key = account();
+  if (key) save(kDismissed(key), [...load<string[]>(kDismissed(key), []), fileId].slice(-200));
+  setStatus({ invitations: status.invitations.filter((i) => i.fileId !== fileId) });
+}
+
+/** Opens the experiment of a notice (Google's Picker shows just that file). */
+export async function openInvitation(fileId: string): Promise<string[]> {
+  const names = await openShared([fileId]);
+  setStatus({ invitations: status.invitations.filter((i) => i.fileId !== fileId) });
+  return names;
 }
 
 // ------------------------------------------------------------ sharing
@@ -399,6 +438,8 @@ export async function shareExperiment(id: number, email: string, role: ShareRole
   const text = [message.trim(), `Open it in AntibiogramJ (${location.origin}${location.pathname}) with "Open shared experiment", or with this link: ${shareLink(fileId)}`]
     .filter(Boolean).join("\n\n");
   await client.share(fileId, email.trim(), role, text, notify);
+  // In-app notice for the recipient, on the experiments of this user they already opened (see invites.ts).
+  await announceShare(client, email, fileId, (await experimentUid(id)).name).catch(() => undefined);
   return (await sharing(id))!;
 }
 

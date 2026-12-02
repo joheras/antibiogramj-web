@@ -9,6 +9,7 @@ import {
   DriveClient, DriveError, ensureFolders, listBackups, listInbox, markProcessed, quote, saveExperiment, saveFullBackup,
   uploadCapture, type CaptureUpload, type DriveFile,
 } from "../src/browser/drive.ts";
+import { announceShare, invitationsFor, MAX_INVITES, readInvites } from "../src/browser/invites.ts";
 import {
   backupHash, experimentHash, summary, syncExperiments, type LocalExperiment, type LocalStore, type SyncOptions, type SyncState,
 } from "../src/browser/sync.ts";
@@ -38,7 +39,11 @@ class FakeDrive {
     return file;
   }
 
-  matches(f: FakeFile, q: string): boolean {
+  matches(f: FakeFile, q: string, who = this.token): boolean {
+    if (/'me' in owners/.test(q) && f.owner !== who) return false;
+    const people = [...q.matchAll(/'([^']+)' in (readers|writers)/g)];
+    if (people.length && !people.some(([, email, kind]) => [...f.roles.values()].some((r) =>
+      r.email === email && (kind === "writers" ? r.role === "writer" : r.role === "reader" || r.role === "writer")))) return false;
     const unq = (s: string) => s.slice(1, -1).replace(/\\'/g, "'").replace(/\\\\/g, "\\");
     const lit = "('(?:[^'\\\\]|\\\\.)*')";
     for (const m of q.matchAll(new RegExp(`name = ${lit}`, "g"))) if (f.name !== unq(m[1])) return false;
@@ -54,7 +59,9 @@ class FakeDrive {
   public(f: FakeFile, who = this.token): DriveFile {
     const { content: _c, trashed: _t, owner: _o, roles: _r, ...rest } = f;
     const role = f.owner === who ? "owner" : f.roles.get(who)?.role;
+    const sharer = f.owner === who ? undefined : [...this.accounts].find(([, t]) => t === f.owner)?.[0];
     return { ...rest, size: String(f.content.length), ownedByMe: f.owner === who,
+      ...(sharer ? { sharingUser: { displayName: sharer.split("@")[0], emailAddress: sharer } } : {}),
       capabilities: { canEdit: role === "owner" || role === "writer", canShare: role === "owner" || role === "writer" } };
   }
 
@@ -110,7 +117,7 @@ class FakeDrive {
     if (path === "/drive/v3/about") return json({ user: { emailAddress: "lab@example.org", displayName: "Lab" } });
     if (path === "/drive/v3/files" && method === "GET") {
       const q = url.searchParams.get("q") ?? "";
-      const all = [...this.files.values()].filter((f) => this.visible(f, who) && this.matches(f, q));
+      const all = [...this.files.values()].filter((f) => this.visible(f, who) && this.matches(f, q, who));
       let found = all;
       const order = url.searchParams.get("orderBy") ?? "";
       found.sort((a, b) => a.createdTime!.localeCompare(b.createdTime!));
@@ -151,6 +158,16 @@ class FakeDrive {
       const f = this.files.get(decodeURIComponent(one[1]));
       if (!f || f.trashed || !this.visible(f, who)) return json({ error: { code: 404, message: "File not found", errors: [{ reason: "notFound" }] } }, 404);
       if (method === "GET") return url.searchParams.get("alt") === "media" ? new Response(f.content) : json(pub(f));
+      if (method === "PATCH" && init.body && init.body !== "{}") {
+        if (f.owner !== who && !pub(f).capabilities!.canEdit) return denied();
+        const body = JSON.parse(String(init.body)) as { appProperties?: Record<string, string | null> };
+        const props = { ...f.appProperties };
+        for (const [k, v] of Object.entries(body.appProperties ?? {})) {
+          if (v === null) delete props[k]; else { assert.ok(new TextEncoder().encode(k + v).length <= 124, "appProperty within 124 bytes"); props[k] = v; }
+        }
+        f.appProperties = props;
+        return json(pub(f));
+      }
       if (method === "PATCH") {
         const add = url.searchParams.get("addParents"), remove = url.searchParams.get("removeParents");
         if (remove && !f.parents!.includes(remove)) return json({ error: { code: 400, message: "not in parent" } }, 400);
@@ -699,6 +716,51 @@ await test("sync: failures of one experiment are reported, connection failures s
   A.store.addPlate(A.store.byUid("u-a")!, "11:00");
   (A.client as unknown as { opts: { isOnline: () => boolean } }).opts.isOnline = () => false;
   await assert.rejects(A.sync(), (e: unknown) => e instanceof DriveError && e.kind === "offline");
+});
+
+await test("notices: a new share is announced on the experiments the recipient already opened, only to them", async () => {
+  const drive = new FakeDrive();
+  drive.accounts.set("colleague@example.org", "tok2");
+  drive.accounts.set("other@example.org", "tok3");
+  const A = computer(drive, "tok", 0, "Linux computer"), C = computer(drive, "tok2", 1000, "Windows computer");
+  const O = computer(drive, "tok3", 2000, "Mac");
+  for (const [uid, name] of [["u-1", "Ward 3"], ["u-2", "Ward 4"], ["u-3", "Outbreak ICU – a very long name that will not fit in the 124 bytes allowed by Google Drive appProperties"]]) {
+    A.store.create(name, uid);
+    await A.sync({ all: false, only: uid });
+  }
+  const f1 = A.state["u-1"].fileId, f2 = A.state["u-2"].fileId, f3 = A.state["u-3"].fileId;
+  // A first share has no notice in the app (only Google's e-mail): nothing of A is visible to the colleague yet.
+  await A.client.share(f1, "colleague@example.org", "reader");
+  await A.client.share(f1, "other@example.org", "reader");
+  assert.equal(await announceShare(A.client, "colleague@example.org", f1, "Ward 3"), 0);
+  drive.pick(f1, "tok2");
+  drive.pick(f1, "tok3");
+  await C.sync({ all: false, only: "u-1" });
+  // Later shares are written on the files the colleague can already open.
+  await A.client.share(f2, "colleague@example.org", "writer");
+  assert.equal(await announceShare(A.client, "Colleague@Example.org ", f2, "Ward 4"), 1);
+  await A.client.share(f3, "colleague@example.org", "reader");
+  assert.equal(await announceShare(A.client, "colleague@example.org", f3, "Outbreak ICU – a very long name that will not fit in the 124 bytes allowed by Google Drive appProperties"), 2);
+  const seenBy = async (comp: typeof C, email: string, known: string[] = []) =>
+    invitationsFor(await comp.client.list("appProperties has { key='aj' and value='sync' } and trashed = false"), email, new Set(known));
+  const inv = await seenBy(C, "colleague@example.org", [f1]);
+  assert.deepEqual(inv.map((i) => i.fileId).sort(), [f2, f3].sort());
+  assert.equal(inv.find((i) => i.fileId === f2)!.from, "lab");
+  assert.ok(inv.find((i) => i.fileId === f3)!.name.startsWith("Outbreak ICU"));
+  // Another person with access to the same file does not see the colleague's invitations.
+  assert.deepEqual(await seenBy(O, "other@example.org", [f1]), []);
+  // Opened (known) or dismissed experiments are not announced again; the owner never sees their own invitations.
+  assert.deepEqual((await seenBy(C, "colleague@example.org", [f1, f2, f3])).length, 0);
+  assert.deepEqual(await seenBy(A, "lab@example.org"), []);
+  // Only the last few invitations are kept (sharing the same experiment again replaces its invitation).
+  await announceShare(A.client, "colleague@example.org", f2, "Ward 4 again");
+  assert.equal(readInvites(drive.files.get(f1)!).filter((i) => i.fileId === f2).length, 1);
+  for (let i = 0; i < MAX_INVITES + 2; i++) await announceShare(A.client, "colleague@example.org", `other-${i}`, `Again ${i}`);
+  const carrier = drive.files.get(f1)!;
+  assert.equal(readInvites(carrier).length, MAX_INVITES);
+  assert.equal(readInvites(carrier).at(-1)!.name, `Again ${MAX_INVITES + 1}`);
+  assert.equal(carrier.appProperties!.aj, "sync");
+  assert.deepEqual(kinds(await C.sync({ all: false })), []);
 });
 
 console.log(`\n${passed} tests passed`);
