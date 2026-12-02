@@ -199,7 +199,7 @@ export default function HelpPage() {
                 computer the arrow keys move the circle and <kbd>+</kbd> / <kbd>−</kbd> resize it; hold <kbd>Shift</kbd> for
                 steps ten times bigger.</li>
             </ul>
-            <Figure src={step2} caption="Step 2: the detected plate (cyan circle)." />
+            <Figure src={step2} caption="Step 2: the detected plate (cyan circle), with the rotation buttons and the fine-adjustment controls." />
 
             <h3><span className="step-num">3</span>Disks</h3>
             <p>The antibiotic disks are detected and numbered (magenta). Check that there is exactly one circle per disk
@@ -209,7 +209,7 @@ export default function HelpPage() {
               convert pixels to millimetres, so the disk circles must be accurate. For small adjustments, select a disk and
               use the arrow buttons and the diameter stepper (or the arrow keys, <kbd>+</kbd> / <kbd>−</kbd> and
               <kbd>Shift</kbd>), as in pre-processing.</p>
-            <Figure src={step3} caption="Step 3: 7 disks detected; scale 19.6 px/mm." />
+            <Figure src={step3} caption="Step 3: 7 disks detected (scale 19.6 px/mm); disk 1 is selected and can be fine-tuned with the arrows and the diameter." />
 
             <h3><span className="step-num">4</span>Antibiotics</h3>
             <p>The code printed on each disk (e.g. <i>FOX 30</i>, <i>AK 30</i>) is read with text recognition (OCR) and
@@ -229,7 +229,7 @@ export default function HelpPage() {
             {MODE === "browser" && <p className="muted small">The first time, the recognition model (a few MB) is
               downloaded from this site; then it is kept by the browser and works offline. Reading takes about one
               second per disk.</p>}
-            <Figure src={step4} caption="Step 4: the 7 codes of the example are recognised automatically." />
+            <Figure src={step4} caption="Step 4: the codes of the example are recognised; Tetracycline is marked check (verify it) with other readings to choose from." />
 
             <h3><span className="step-num">5</span>Inhibition zones</h3>
             <p>Each zone is measured automatically. Select an antibiotic in the list or on the image to see its zone
@@ -258,7 +258,7 @@ export default function HelpPage() {
             <p>After saving, the <b>plate view</b> shows the annotated image (disk, zone and breakpoint circles; the label
               of each disk is its code and category) and the table of measurements. <b>Download image</b> saves the
               annotated picture.</p>
-            <Figure src={plateView} caption="Plate view of the example." height={641} />
+            <Figure src={plateView} caption="Plate view of the example, with the antibiotic class of each disk and the resistance phenotypes." height={641} />
             <p>The expected result for the example plate with {defaultStandard?.name} {defaultStandard?.version} is:</p>
             <div className="table-wrap">
               <table>
@@ -534,8 +534,8 @@ export default function HelpPage() {
             <h2>FAQ and troubleshooting</h2>
             <details>
               <summary>Dark mode</summary>
-              <p>The button at the right of the top bar chooses the colours: <b>◐</b> as the system (light or dark,
-                the default), <b>☀</b> always light, <b>☾</b> always dark. The choice is kept in this browser.</p>
+              <p>The button at the right of the top bar (a half-filled circle, a sun or a moon) chooses the colours:
+                as the system (light or dark, the default), always light, or always dark; each click goes to the next. The choice is kept in this browser.</p>
             </details>
             <details>
               <summary>An antibiotic code is not recognised or is wrong</summary>

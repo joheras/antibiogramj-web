@@ -265,7 +265,7 @@ button.link { border: 0; padding: 0; background: none; color: var(--accent); tex
 /* -------------------------------------------------------------------- help */
 .topbar-link { color: var(--text); text-decoration: none; font-weight: 600; }
 .topbar-link:hover { color: var(--accent); }
-.theme-toggle { padding: 4px 8px; font-size: 1.05rem; line-height: 1; border-color: transparent; }
+.theme-toggle { padding: 4px 6px; line-height: 0; border-color: transparent; color: var(--text); }
 .empty-actions { justify-content: center; margin-top: 16px; }
 .help-page { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; align-items: start; }
 .help-toc { position: sticky; top: 70px; display: flex; flex-direction: column; gap: 2px; font-size: 0.9rem; }
