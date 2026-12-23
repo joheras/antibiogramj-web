@@ -4,6 +4,7 @@ import { genusSuggestions, speciesSuggestions } from "../expertRules";
 import { QC_SOURCE } from "../qc";
 import { IndicationSelect } from "./AntibioticTags";
 import { QcStrainSelect } from "./Qc";
+import SpecimenFields from "./SpecimenFields";
 
 /** Edits the organism data of an antibiogram (the family cannot change: it selects the breakpoints). */
 export default function AntibiogramEditor({ antibiogram: a, onSave, onCancel }: {
@@ -12,10 +13,11 @@ export default function AntibiogramEditor({ antibiogram: a, onSave, onCancel }: 
   const [data, setData] = useState<AntibiogramUpdate>({
     genus: a.genus, species: a.species, strain: a.strain, sample: a.sample, comments: a.comments,
     supplementary_tests: a.supplementary_tests, qc_strain: a.qc_strain, indication: a.indication ?? "",
+    specimen_date: a.specimen_date ?? "", specimen_type: a.specimen_type ?? "",
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const set = (k: keyof Omit<AntibiogramUpdate, "supplementary_tests" | "qc_strain" | "indication">) =>
+  const set = (k: keyof Omit<AntibiogramUpdate, "supplementary_tests" | "qc_strain" | "indication" | "specimen_date" | "specimen_type">) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setData({ ...data, [k]: e.target.value });
   const id = `ab${a.id}`;
 
@@ -39,6 +41,7 @@ export default function AntibiogramEditor({ antibiogram: a, onSave, onCancel }: 
         <label>Species<input list={`${id}-species`} value={data.species} onChange={set("species")} maxLength={100} /></label>
         <label>Strain<input value={data.strain} onChange={set("strain")} maxLength={100} /></label>
         <label>Sample<input value={data.sample} onChange={set("sample")} maxLength={100} /></label>
+        <SpecimenFields value={data} onChange={(v) => setData({ ...data, ...v })} />
       </div>
       <label>Indication
         <IndicationSelect value={data.indication ?? ""} onChange={(indication) => setData({ ...data, indication })} />

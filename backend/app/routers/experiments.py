@@ -159,6 +159,7 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
             antibiogram = Antibiogram(experiment_id=copy.id, family_id=a.family_id, genus=a.genus, species=a.species,
                                       strain=a.strain, sample=a.sample, comments=a.comments,
                                       supplementary_tests=dict(a.supplementary_tests or {}), qc_strain=a.qc_strain, indication=a.indication,
+                                      specimen_date=a.specimen_date, specimen_type=a.specimen_type,
                                       created_at=a.created_at)
             db.add(antibiogram)
             db.flush()
@@ -195,6 +196,7 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
                                        disk_cy=m.disk_cy, disk_r=m.disk_r, halo_r=m.halo_r,
                                        diameter_mm=m.diameter_mm, category=category, microcolonies=m.microcolonies,
                                        interpretation=m.interpretation, blank_disk=bool(m.blank_disk),
+                                       printed_content=m.printed_content,
                                        original_standard_id=original[0],
                                        original_category=original[1], original_overridden=original[2],
                                        previous_case=None if m.antibiotic.custom else changed_case(m.breakpoint, breakpoint)))
@@ -289,7 +291,7 @@ def create_plate(body: PlateIn, db: Session = Depends(get_db), user: User = Depe
                            breakpoint_id=breakpoint.id if breakpoint else None, disk_cx=m.disk.cx,
                            disk_cy=m.disk.cy, disk_r=m.disk.r, halo_r=m.halo_r, diameter_mm=diameter,
                            category=category, microcolonies=m.microcolonies, interpretation=m.interpretation,
-                           blank_disk=m.blank_disk))
+                           blank_disk=m.blank_disk, printed_content=None if m.blank_disk else m.printed_content))
         disk = cvp.Circle(m.disk.cx, m.disk.cy, m.disk.r)
         annotations.append({
             "disk": disk, "halo_r": m.halo_r, "code": antibiotics[m.antibiotic_id].code, "category": category,
@@ -369,6 +371,8 @@ def update_plate(plate_id: int, body: PlateUpdate, db: Session = Depends(get_db)
                 row.original_standard_id = row.original_category = row.original_overridden = None
             if old.antibiotic_id != m.antibiotic_id or old.breakpoint_id != m.breakpoint_id:
                 row.previous_case = None  # chosen now by the user
+        if row.antibiotic_id != m.antibiotic_id or m.blank_disk:
+            row.printed_content = None  # read for another antibiotic
         row.antibiotic_id, row.standard_id = m.antibiotic_id, standard.id
         row.breakpoint_id = breakpoint.id if breakpoint else None
         row.disk_cx, row.disk_cy, row.disk_r, row.halo_r = disk.cx, disk.cy, disk.r, m.halo_r

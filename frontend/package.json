@@ -11,7 +11,7 @@
     "build:browser": "tsc -b && vite build --mode browser",
     "preview": "vite preview",
     "validate:cv": "node --experimental-strip-types --no-warnings scripts/validate-cv.mts",
-    "test": "npm run test:interpretation && npm run test:species && npm run test:wizard && npm run test:rules && npm run test:phenotypes && npm run test:drive && npm run test:backup && npm run test:results && npm run test:custom",
+    "test": "npm run test:interpretation && npm run test:species && npm run test:wizard && npm run test:rules && npm run test:phenotypes && npm run test:drive && npm run test:backup && npm run test:results && npm run test:custom && npm run test:whonet",
     "test:interpretation": "node --experimental-strip-types --no-warnings scripts/test-interpretation.mts",
     "test:species": "node --experimental-strip-types --no-warnings scripts/test-breakpoint-species.mts",
     "test:wizard": "node --experimental-strip-types --no-warnings scripts/test-wizard.mts",
@@ -20,6 +20,7 @@
     "test:drive": "node --experimental-strip-types --no-warnings scripts/test-drive.mts",
     "test:backup": "node --experimental-strip-types --no-warnings scripts/test-backup.mts",
     "test:results": "node --experimental-strip-types --no-warnings scripts/test-results.mts",
+    "test:whonet": "node --experimental-strip-types --no-warnings scripts/test-whonet.mts",
     "test:custom": "node --experimental-strip-types --no-warnings scripts/test-custom-antibiotics.mts"
   },
   "dependencies": {

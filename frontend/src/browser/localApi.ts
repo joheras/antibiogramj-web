@@ -7,6 +7,7 @@ import {
   type ExperimentSummary, type Family, type HaloResult, type Identification, type Plate, type Standard, type User,
 } from "../api";
 import { cleanIndication } from "../indication";
+import { cleanDate, cleanSpecimen } from "../specimens";
 import { pickBreakpoint, type Isolate } from "../breakpointSpecies";
 import { cleanCustomAntibiotic, customKey } from "../customAntibiotics";
 import catalogJson from "./catalog.json";
@@ -156,6 +157,7 @@ interface AntibiogramRec {
   sample: string; comments: string; created_at: string; supplementary_tests?: Record<string, string>;
   qc_strain?: string; // added after the first release
   indication?: string; // idem
+  specimen_date?: string; specimen_type?: string; // idem
 }
 
 /** Only EUCAST QC strains of qc.ts ("" = clinical isolate). */
@@ -175,6 +177,7 @@ interface MeasurementRec {
   antibiotic_id: number; breakpoint_id: number | null; standard_id: number; disk_cx: number; disk_cy: number;
   disk_r: number; halo_r: number; diameter_mm: number; category: string; microcolonies: boolean; interpretation: string;
   blank_disk?: boolean; // added with custom antibiotics
+  printed_content?: string; // only when it was read
   // Only in reinterpretations: the first interpretation of the measurement (see Measurement in ../api.ts).
   original_standard_id?: number | null; original_category?: string | null; original_overridden?: boolean | null;
   previous_case?: string; // only when the breakpoint of the new standard is for another case
@@ -194,7 +197,7 @@ function toPlate(p: PlateRec): Plate {
       breakpoint: m.breakpoint_id !== null ? breakpointById.get(m.breakpoint_id) ?? null : null,
       standard_id: m.standard_id, disk_cx: m.disk_cx, disk_cy: m.disk_cy, disk_r: m.disk_r, halo_r: m.halo_r,
       diameter_mm: m.diameter_mm, category: m.category, microcolonies: m.microcolonies, interpretation: m.interpretation,
-      blank_disk: !!m.blank_disk, original_standard_id: m.original_standard_id ?? null, original_category: m.original_category ?? null,
+      blank_disk: !!m.blank_disk, printed_content: m.printed_content ?? null, original_standard_id: m.original_standard_id ?? null, original_category: m.original_category ?? null,
       original_overridden: m.original_overridden ?? null, previous_case: m.previous_case ?? null,
     })),
   };
@@ -208,8 +211,9 @@ async function experimentDetail(id: number): Promise<ExperimentDetail> {
   const result: Antibiogram[] = [];
   for (const a of antibiograms.sort((x, y) => x.id - y.id)) {
     const plates = await db.getAll<PlateRec>("plates", "antibiogram_id", a.id);
-    const { family_id, supplementary_tests, qc_strain, indication, ...rest } = a;
-    result.push({ ...rest, supplementary_tests: supplementary_tests ?? {}, qc_strain: qc_strain ?? "", indication: cleanIndication(indication), family: familyById.get(family_id)!, plates: plates.sort((x, y) => x.id - y.id).map(toPlate) });
+    const { family_id, supplementary_tests, qc_strain, indication, specimen_date, specimen_type, ...rest } = a;
+    result.push({ ...rest, supplementary_tests: supplementary_tests ?? {}, qc_strain: qc_strain ?? "", indication: cleanIndication(indication),
+      specimen_date: cleanDate(specimen_date), specimen_type: cleanSpecimen(specimen_type), family: familyById.get(family_id)!, plates: plates.sort((x, y) => x.id - y.id).map(toPlate) });
   }
   return { ...e, reinterpreted_from: e.reinterpreted_from ?? null, standard: standardById.get(e.standard_id)!, antibiograms: result };
 }
@@ -525,6 +529,7 @@ export const localApi: Api = {
         sample: data.sample.slice(0, 100), comments: data.comments.slice(0, 1000),
         supplementary_tests: cleanTests(data.supplementary_tests), qc_strain: cleanQc(data.qc_strain),
         indication: cleanIndication(data.indication),
+        specimen_date: cleanDate(data.specimen_date), specimen_type: cleanSpecimen(data.specimen_type),
       });
     });
   },
@@ -589,11 +594,12 @@ export const localApi: Api = {
       if (!bp && m.breakpoint_id !== null) throw invalid("Breakpoint does not apply");
       const diameter = diameterMm(m.halo_r, scale);
       const category = m.category && CATEGORIES.includes(m.category) ? m.category : categorise(diameter, bp, standard);
-      const { original_standard_id, original_category, original_overridden, previous_case, ...kept } = old ?? {};
+      const { original_standard_id, original_category, original_overridden, previous_case, printed_content, ...kept } = old ?? {};
       const sameAntibiotic = old?.antibiotic_id === m.antibiotic_id;
       measurements.push({ ...kept,
         ...(sameAntibiotic && old!.diameter_mm === diameter && original_standard_id != null ? { original_standard_id, original_category, original_overridden } : {}),
         ...(sameAntibiotic && old!.breakpoint_id === m.breakpoint_id && previous_case ? { previous_case } : {}),
+        ...(sameAntibiotic && !m.blank_disk && printed_content ? { printed_content } : {}), // read for this antibiotic
         antibiotic_id: m.antibiotic_id, breakpoint_id: bp?.id ?? null, standard_id: standard.id,
         disk_cx: m.disk.cx, disk_cy: m.disk.cy, disk_r: m.disk.r, halo_r: m.halo_r, diameter_mm: diameter, category,
         microcolonies: m.microcolonies, interpretation: m.interpretation.slice(0, 1000), blank_disk: !!m.blank_disk });
@@ -763,7 +769,8 @@ export const localApi: Api = {
     } else if (body.experiment_id !== null && body.bacteria) {
       if (!(await db.get("experiments", body.experiment_id))) throw notFound();
       if (!familyById.has(body.bacteria.family_id)) throw invalid("Unknown bacteria family");
-      antibiogram = { experiment_id: body.experiment_id, ...body.bacteria, qc_strain: cleanQc(body.bacteria.qc_strain), indication: cleanIndication(body.bacteria.indication), created_at: now() };
+      antibiogram = { experiment_id: body.experiment_id, ...body.bacteria, qc_strain: cleanQc(body.bacteria.qc_strain), indication: cleanIndication(body.bacteria.indication),
+        specimen_date: cleanDate(body.bacteria.specimen_date), specimen_type: cleanSpecimen(body.bacteria.specimen_type), created_at: now() };
     } else {
       throw invalid("Give an antibiogram, or an experiment and the bacteria data");
     }
@@ -790,7 +797,8 @@ export const localApi: Api = {
       const category = m.category && CATEGORIES.includes(m.category) ? m.category : categorise(diameter, bp, standard);
       measurements.push({ antibiotic_id: m.antibiotic_id, breakpoint_id: bp?.id ?? null, standard_id: standard.id,
         disk_cx: m.disk.cx, disk_cy: m.disk.cy, disk_r: m.disk.r, halo_r: m.halo_r, diameter_mm: diameter, category,
-        microcolonies: m.microcolonies, interpretation: m.interpretation.slice(0, 1000), blank_disk: !!m.blank_disk });
+        microcolonies: m.microcolonies, interpretation: m.interpretation.slice(0, 1000), blank_disk: !!m.blank_disk,
+        ...(!m.blank_disk && /^[\d.-]{1,10}$/.test(m.printed_content ?? "") ? { printed_content: m.printed_content! } : {}) });
       annotations.push({ disk: m.disk, halo_r: m.halo_r, code: antibioticById.get(m.antibiotic_id)!.code, category,
         s_r: bp?.susceptible ? (bp.susceptible * scale) / 2 : null, r_r: bp?.resistant ? (bp.resistant * scale) / 2 : null });
     }

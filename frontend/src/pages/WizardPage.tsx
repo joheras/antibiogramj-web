@@ -7,6 +7,7 @@ import {
 } from "../api";
 import { IndicationSelect, RestrictionTags } from "../components/AntibioticTags";
 import { indicationFit, indicationLabel } from "../indication";
+import SpecimenFields from "../components/SpecimenFields";
 import { speciesStatus, type Isolate } from "../breakpointSpecies";
 import { antibioticGroups } from "../customAntibiotics";
 import CategoryBadge from "../components/CategoryBadge";
@@ -24,7 +25,7 @@ import { QcCell, QcStrainSelect } from "../components/Qc";
 import { qcFamily, qcResult, qcStrain, QC_SOURCE } from "../qc";
 import { onProgress } from "../progress";
 import { useSession } from "../session";
-import { choicesOf, keepChoices, keepReadings, lastDiskNumber, organismKey, usableDraft, withOrganism, type Choices, type Disk, type Reading } from "../wizardState";
+import { choicesOf, keepChoices, keepReadings, lastDiskNumber, organismKey, printedContent, usableDraft, withOrganism, type Choices, type Disk, type Reading } from "../wizardState";
 import { Legend } from "./PlatePage";
 
 const STEPS = ["Organism & image", "Pre-processing", "Disks", "Antibiotics", "Inhibition zones"];
@@ -49,7 +50,7 @@ export default function WizardPage() {
 
   // Step 0
   const [target, setTarget] = useState<"new" | number>("new");
-  const [bacteria, setBacteria] = useState<BacteriaIn>({ family_id: 0, genus: "", species: "", strain: "", sample: "", comments: "", qc_strain: "", indication: "" });
+  const [bacteria, setBacteria] = useState<BacteriaIn>({ family_id: 0, genus: "", species: "", strain: "", sample: "", comments: "", qc_strain: "", indication: "", specimen_date: "", specimen_type: "" });
   const [file, setFile] = useState<File | null>(null);
   const [upload, setUpload] = useState<UploadResult | null>(null);
   // Step 1
@@ -305,6 +306,7 @@ export default function WizardPage() {
         disk: { cx: d.cx, cy: d.cy, r: d.r }, halo_r: readings[i].halo_r,
         category: readings[i].categoryOverride, microcolonies: readings[i].microcolonies,
         interpretation: readings[i].interpretation, blank_disk: blankDisks.has(d.id),
+        printed_content: blankDisks.has(d.id) ? null : printedContent(idents[i], antibioticIds[i]),
       })),
     });
     saved.current = true;
@@ -607,6 +609,7 @@ function StepOrganism({ exp, target, setTarget, bacteria, setBacteria, file, set
             </label>
             <label>Strain<input value={bacteria.strain} onChange={set("strain")} maxLength={100} /></label>
             <label>Sample<input value={bacteria.sample} onChange={set("sample")} maxLength={100} /></label>
+            <SpecimenFields value={bacteria} onChange={(v) => setBacteria({ ...bacteria, ...v })} />
             <label className="span2">Comments<textarea value={bacteria.comments} onChange={set("comments")} maxLength={1000} /></label>
             <datalist id="genus-list">{genusSuggestions(distinct("genus")).map((g) => <option key={g} value={g} />)}</datalist>
             <datalist id="species-list">{speciesSuggestions(bacteria.genus, distinct("species")).map((g) => <option key={g} value={g} />)}</datalist>

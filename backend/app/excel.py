@@ -50,6 +50,10 @@ def _category(category: str, standard) -> str:
 INDICATION_LABEL = {"": "", "uti": "Uncomplicated UTI", "urinary": "Infection originating from the urinary tract",
                     "systemic": "Systemic infection", "meningitis": "Meningitis", "endocarditis": "Endocarditis",
                     "pneumonia": "Pneumonia"}  # frontend/src/indication.ts
+SPECIMEN_LABEL = {"": "", "urine": "Urine", "blood": "Blood", "csf": "Cerebrospinal fluid", "stool": "Stool", "sputum": "Sputum",
+                  "bronchial": "Bronchial sample", "throat": "Throat", "nose": "Nose", "ear": "Ear", "eye": "Eye", "wound": "Wound",
+                  "abscess": "Abscess", "tissue": "Tissue", "fluid": "Other body fluid", "genital": "Genital",
+                  "catheter": "Catheter", "other": "Other"}  # frontend/src/specimens.ts
 CUSTOM_LABEL = "Custom breakpoints (lab-defined, not EUCAST/CLSI)"
 
 
@@ -101,7 +105,7 @@ def experiment_workbook(experiment: Experiment) -> bytes:
                     "Antibiotic class", "Code", "Disk content", "Diameter (mm)", "Category", "Microcolonies", "Interpretation",
                     "Breakpoint case", "S limit (mm)", "R limit (mm)", "QC strain", "QC range (mm)", "QC target",
                     "QC result", "Standard", "Original standard", "Original category", "Blank disk", "Indication",
-                    "Restrictions of the breakpoint"])
+                    "Restrictions of the breakpoint", "Specimen date", "Specimen type"])
     for a in experiment.antibiograms:
         strain = qc.strain(a.qc_strain)
         for p in a.plates:
@@ -120,7 +124,8 @@ def experiment_workbook(experiment: Experiment) -> bytes:
                            (_category(m.original_category, original)
                             + (" (set manually)" if m.original_overridden else "")) if original else "",
                            "Yes" if m.blank_disk else "No", INDICATION_LABEL[a.indication or ""],
-                           "; ".join(restrictions(m.breakpoint.case, m.breakpoint.comments)) if m.breakpoint and m.breakpoint.available else ""])
+                           "; ".join(restrictions(m.breakpoint.case, m.breakpoint.comments)) if m.breakpoint and m.breakpoint.available else "",
+                           a.specimen_date, SPECIMEN_LABEL[a.specimen_type or ""]])
                 fill = _CATEGORY_FILL.get(m.category)
                 if fill:
                     ws.cell(row=ws.max_row, column=13).fill = fill

@@ -163,6 +163,9 @@ def test_full_analysis_flow(alice, bob):
                     for i, h, d in zip(ids, halos["results"], disks)]
     measurements[0]["microcolonies"] = True
     measurements[0]["interpretation"] = "checked"
+    for m in measurements:  # read on the disks: kept by copies and corrections, but not for another antibiotic
+        if antibiotics[m["antibiotic_id"]]["name"] in ("Cefotaxime", "Tetracycline"):
+            m["printed_content"] = "30"
     ampicillin = next(i for i, m in enumerate(measurements) if antibiotics[m["antibiotic_id"]]["name"] == "Ampicillin")
     measurements[ampicillin]["category"] = "Intermediate"  # manual override (computed: Resistant)
     plate_in = {"upload_id": uid, "experiment_id": exp["id"], "disk_mm": 6, "measurements": measurements,
@@ -219,6 +222,11 @@ def test_full_analysis_flow(alice, bob):
     assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "indication": "flu"}).status_code == 422
     assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "qc_strain": "ATCC 25922", "indication": "uti"}).status_code == 204
     assert alice.get(f"/api/experiments/{exp['id']}").json()["antibiograms"][0]["indication"] == "uti"
+    for wrong in ({"specimen_date": "2026-02-30"}, {"specimen_date": "20261220"}, {"specimen_type": "ur"}):
+        assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, **wrong}).status_code == 422
+    specimen = {"specimen_date": "2026-12-20", "specimen_type": "urine"}
+    assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "qc_strain": "ATCC 25922", "indication": "uti", **specimen}).status_code == 204
+    assert specimen.items() <= alice.get(f"/api/experiments/{exp['id']}").json()["antibiograms"][0].items()
     wb = load_workbook(BytesIO(alice.get(f"/api/experiments/{exp['id']}/export.xlsx").content))
     rows = {r[7]: r for r in wb["Summary"].iter_rows(min_row=7, values_only=True)}
     assert wb["Summary"]["B4"].value.startswith("EUCAST QC Tables v 16.0")
@@ -263,6 +271,7 @@ def test_full_analysis_flow(alice, bob):
     ms = alice.get(f"/api/experiments/{copy2['id']}").json()["antibiograms"][0]["plates"][0]["measurements"]
     assert {m["category"] for m in ms} == {"Not available"}
     assert {m["original_standard_id"] for m in ms} == {eucast["id"]}
+    assert {m["antibiotic"]["name"] for m in ms if m["printed_content"] == "30"} == {"Cefotaxime", "Tetracycline"}
     assert next(m for m in ms if m["antibiotic"]["name"] == "Ampicillin")["original_overridden"] is True
 
     wb = load_workbook(BytesIO(alice.get(f"/api/experiments/{copy['id']}/export.xlsx").content))
@@ -315,6 +324,7 @@ def test_full_analysis_flow(alice, bob):
     r = alice.put(url, json={"disk_mm": 6, "measurements": changed})
     assert r.status_code == 200, r.text
     after = {m["antibiotic"]["name"]: m for m in r.json()["measurements"]}
+    assert after["Cefotaxime"]["printed_content"] == "30" and after["Gentamicin"]["printed_content"] is None
     assert set(after) == set(by) - {wrong["antibiotic"]["name"]} | {"Gentamicin"}
     assert after["Gentamicin"]["id"] == wrong["id"] and after["Gentamicin"]["category"] == "Resistant"
     assert after["Cefoxitin"]["category"] == "Resistant" and zone["category"] == "Susceptible"
@@ -437,7 +447,7 @@ def test_add_missing_columns():
         conn.execute(text("INSERT INTO antibiograms (id, genus) VALUES (1, 'Escherichia')"))
     add_missing_columns(engine)
     add_missing_columns(engine)  # idempotent (and tables that do not exist are skipped)
-    assert {"supplementary_tests", "qc_strain", "indication"} <= {c["name"] for c in inspect(engine).get_columns("antibiograms")}
+    assert {"supplementary_tests", "qc_strain", "indication", "specimen_date", "specimen_type"} <= {c["name"] for c in inspect(engine).get_columns("antibiograms")}
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE standards (id INTEGER PRIMARY KEY)"))
         conn.execute(text("CREATE TABLE plates (id INTEGER PRIMARY KEY)"))

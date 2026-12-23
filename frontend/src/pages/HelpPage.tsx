@@ -291,6 +291,15 @@ export default function HelpPage() {
               reported after the expert rules, and the expert-system messages. <b>Export to Excel</b> downloads an .xlsx
               workbook with all the measurements of the experiment. <b>Edit</b> changes the organism data of an
               antibiogram; plates, antibiograms and experiments can be deleted.</p>
+            <h3 id="whonet">Export to WHONET</h3>
+            <p><b>Export to WHONET…</b>, in the experiment view, makes a file with one row per isolate and its zone diameters for
+              WHONET, the surveillance software of the WHO. It first lists what is missing: give the <b>specimen date</b> and
+              the <b>specimen type</b> of each antibiogram in step 1 or with <b>Edit</b>. Quality-control strains, blank disks,
+              your own antibiotics and the disks WHONET has no code for are left out.</p>
+            <p>To import it, open BacLink (it comes with WHONET), press <b>New format</b> and choose the file structure
+              “Text (Delimited)”, with the <b>TAB</b> as delimiter, the names of the fields in the first row, one row per isolate,
+              disk diffusion and the guideline of your experiment. Match each field with that of WHONET and choose the date
+              format Y-M-D. The format is saved for the next files. Check a few isolates in WHONET the first time.</p>
             <h3>Correct a saved plate</h3>
             <p><b>Edit plate</b>, in the plate view, opens the saved image with its disks and zones: change an antibiotic, a zone,
               the breakpoint, the category or the notes of a disk, move, add or remove a disk, or correct the disk diameter

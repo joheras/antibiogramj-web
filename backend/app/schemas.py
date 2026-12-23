@@ -153,6 +153,21 @@ class ExperimentSummary(ExperimentOut):
 Indication = Literal["", "uti", "urinary", "systemic", "meningitis", "endocarditis", "pneumonia"]  # indication.py
 
 
+# Same as SPECIMENS in frontend/src/specimens.ts.
+SpecimenType = Literal["", "urine", "blood", "csf", "stool", "sputum", "bronchial", "throat", "nose", "ear", "eye", "wound",
+                       "abscess", "tissue", "fluid", "genital", "catheter", "other"]
+
+
+def _iso_date(value: str) -> str:
+    if value:
+        try:
+            if date.fromisoformat(value).isoformat() != value:
+                raise ValueError
+        except ValueError:
+            raise ValueError("The specimen date is not a date (YYYY-MM-DD)") from None
+    return value
+
+
 def _known_qc_strain(value: str) -> str:
     if value and qc.strain(value) is None:
         raise ValueError(f"Unknown QC strain: {value}")
@@ -168,8 +183,11 @@ class BacteriaIn(BaseModel):
     comments: str = Field(default="", max_length=1000)
     qc_strain: str = Field(default="", max_length=50)
     indication: Indication = ""
+    specimen_date: str = Field(default="", max_length=10)
+    specimen_type: SpecimenType = ""
 
     _qc = field_validator("qc_strain")(_known_qc_strain)
+    _date = field_validator("specimen_date")(_iso_date)
 
 
 class CircleIO(BaseModel):
@@ -192,6 +210,7 @@ class MeasurementOut(ORM):
     microcolonies: bool
     interpretation: str
     blank_disk: bool = False
+    printed_content: str | None = None
     original_standard_id: int | None = None
     original_category: str | None = None
     original_overridden: bool | None = None
@@ -249,6 +268,8 @@ class AntibiogramOut(ORM):
     supplementary_tests: dict[str, str] = Field(default_factory=dict)
     qc_strain: str = ""
     indication: str = ""
+    specimen_date: str = ""
+    specimen_type: str = ""
     plates: list[PlateOut]
 
     @field_validator("supplementary_tests", mode="before")
@@ -271,8 +292,11 @@ class AntibiogramUpdate(BaseModel):
     supplementary_tests: dict[str, str] = Field(default_factory=dict)
     qc_strain: str = Field(default="", max_length=50)
     indication: Indication = ""
+    specimen_date: str = Field(default="", max_length=10)
+    specimen_type: SpecimenType = ""
 
     _qc = field_validator("qc_strain")(_known_qc_strain)
+    _date = field_validator("specimen_date")(_iso_date)
 
     @field_validator("supplementary_tests")
     @classmethod
@@ -401,6 +425,7 @@ class MeasurementIn(BaseModel):
     microcolonies: bool = False
     interpretation: str = Field(default="", max_length=1000)
     blank_disk: bool = False  # blank disk impregnated by the lab (not learned as a template)
+    printed_content: str | None = Field(default=None, max_length=10, pattern=r"^[\d.-]+$")  # read on the disk
 
 
 class PlateIn(BaseModel):

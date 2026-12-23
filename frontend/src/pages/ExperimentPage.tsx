@@ -4,6 +4,7 @@ import { antibioticCounts, api, bacteriaLabel, download, familyLabel, MODE, stan
   type ExperimentDetail, type Measurement } from "../api";
 import AsyncImage from "../components/AsyncImage";
 import { indicationLabel } from "../indication";
+import { specimenLabel } from "../specimens";
 import AntibioticTags, { CaseWarning, RestrictionTags } from "../components/AntibioticTags";
 import CategoryBadge from "../components/CategoryBadge";
 import AntibiogramEditor from "../components/AntibiogramEditor";
@@ -15,6 +16,7 @@ import { antibioticClass, groupRows } from "../results";
 import { QcCell, QcPanel } from "../components/Qc";
 import { qcStrain } from "../qc";
 import ReinterpretPanel from "../components/ReinterpretPanel";
+import WhonetPanel from "../components/WhonetPanel";
 import { CATEGORY_NAME } from "../expertRules";
 import { draftKey, dropDraft } from "../draft";
 import { useSession } from "../session";
@@ -25,6 +27,7 @@ export default function ExperimentPage() {
   const navigate = useNavigate();
   const { catalog, user } = useSession();
   const [reinterpreting, setReinterpreting] = useState(false);
+  const [whonet, setWhonet] = useState(false);
   const [exp, setExp] = useState<ExperimentDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
@@ -49,8 +52,8 @@ export default function ExperimentPage() {
   }
 
   async function updateAntibiogram(a: Antibiogram, data: Partial<AntibiogramUpdate>) {
-    const { genus, species, strain, sample, comments, supplementary_tests, qc_strain, indication } = a;
-    await api.updateAntibiogram(a.id, { genus, species, strain, sample, comments, supplementary_tests, qc_strain, indication, ...data });
+    const { genus, species, strain, sample, comments, supplementary_tests, qc_strain, indication, specimen_date, specimen_type } = a;
+    await api.updateAntibiogram(a.id, { genus, species, strain, sample, comments, supplementary_tests, qc_strain, indication, specimen_date, specimen_type, ...data });
     load();
   }
 
@@ -87,12 +90,14 @@ export default function ExperimentPage() {
         <div className="actions">
           <Link className="button primary" to={`/experiments/${exp.id}/add-plate`}>Add plate</Link>
           <button onClick={() => api.exportExperiment(exp.id, exp.name).then(download).catch((e) => setError(e.message))}>Export to Excel</button>
+          {measurements.length > 0 && <button onClick={() => setWhonet(!whonet)}>Export to WHONET…</button>}
           {measurements.length > 0 && <button onClick={() => setReinterpreting(!reinterpreting)}>Reinterpret with…</button>}
           {MODE === "browser" && <Suspense fallback={null}><SaveExperimentButton experimentId={exp.id} /></Suspense>}
           <button className="danger ghost" onClick={removeExperiment}>Delete</button>
         </div>
       </div>
 
+      {whonet && <WhonetPanel experiment={exp} onClose={() => setWhonet(false)} />}
       {reinterpreting && (
         <ReinterpretPanel experiment={exp} onCancel={() => setReinterpreting(false)}
           onDone={(copy) => { setReinterpreting(false); navigate(`/experiments/${copy.id}`); }} />
@@ -122,6 +127,7 @@ export default function ExperimentPage() {
                 {familyLabel(a.family.name, exp.standard)}
                 {a.strain && <> · strain {a.strain}</>}
                 {a.sample && <> · sample {a.sample}</>}
+                {(a.specimen_type || a.specimen_date) && <> · {[specimenLabel(a.specimen_type).toLowerCase() || "specimen", a.specimen_date].filter(Boolean).join(" of ")}</>}
                 {a.indication && <> · {indicationLabel(a.indication)}</>}
                 {" · "}{new Date(a.created_at).toLocaleDateString()}
               </p>

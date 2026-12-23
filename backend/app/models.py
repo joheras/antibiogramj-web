@@ -141,6 +141,8 @@ class Antibiogram(Base):
     # EUCAST QC strain (e.g. "ATCC 25922", see app/qc.py) or "" for a clinical isolate
     qc_strain: Mapped[str] = mapped_column(String(50), default="")
     indication: Mapped[str] = mapped_column(String(20), default="")  # indication.INDICATIONS
+    specimen_date: Mapped[str] = mapped_column(String(10), default="")  # "2026-12-23" or ""
+    specimen_type: Mapped[str] = mapped_column(String(20), default="")  # SPECIMENS in frontend/src/specimens.ts
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     experiment: Mapped[Experiment] = relationship(back_populates="antibiograms")
@@ -190,6 +192,9 @@ class Measurement(Base):
     interpretation: Mapped[str] = mapped_column(String(1000), default="")
     # Blank disk impregnated by the lab: chosen by hand, never identified nor learned as a template.
     blank_disk: Mapped[bool | None] = mapped_column(Boolean, default=False, nullable=True)
+    # Content printed on the disk ("30" on a CTX 30), when it was read: it may not be that of the antibiotic of the
+    # catalogue, whose breakpoints are for one content only.
+    printed_content: Mapped[str | None] = mapped_column(String(10), nullable=True)
     # First interpretation of a measurement copied by a reinterpretation with another standard (None otherwise):
     # its standard, its category and whether that category was set by hand.
     original_standard_id: Mapped[int | None] = mapped_column(ForeignKey("standards.id"), nullable=True)

@@ -42,6 +42,8 @@ export interface Measurement {
   category: string; microcolonies: boolean; interpretation: string;
   /** Blank disk impregnated by the lab with the antibiotic (chosen by hand, not identified). */
   blank_disk?: boolean;
+  /** Content printed on the disk ("30" on a CTX 30), when it was read; it may not be that of ``antibiotic``. */
+  printed_content?: string | null;
   /** Set on the measurements of a reinterpretation: the first interpretation (standard, category, set by hand). */
   original_standard_id?: number | null; original_category?: string | null; original_overridden?: boolean | null;
   /** Reinterpretations: case of the breakpoint used before, when the new standard has no breakpoint for it (to check). */
@@ -62,6 +64,8 @@ export interface Antibiogram {
   qc_strain: string;
   /** What the isolate is from (indication.ts); "" when not given. */
   indication?: string;
+  /** "2026-12-23" and id of specimens.ts; "" when not given. */
+  specimen_date?: string; specimen_type?: string;
 }
 export interface ExperimentSummary {
   id: number; name: string; comments: string; standard_id: number; created_at: string;
@@ -86,15 +90,17 @@ export interface HaloResult {
 }
 export interface BacteriaIn {
   family_id: number; genus: string; species: string; strain: string; sample: string; comments: string; qc_strain: string;
-  indication?: string;
+  indication?: string; specimen_date?: string; specimen_type?: string;
 }
 export interface AntibiogramUpdate {
   genus: string; species: string; strain: string; sample: string; comments: string;
   supplementary_tests: Record<string, string>; qc_strain: string; indication?: string;
+  specimen_date?: string; specimen_type?: string;
 }
 export interface MeasurementIn {
   antibiotic_id: number; breakpoint_id: number | null; disk: Circle; halo_r: number;
   category: string | null; microcolonies: boolean; interpretation: string; blank_disk?: boolean;
+  printed_content?: string | null;
 }
 
 /** ``id``: the measurement of the plate it corrects (absent: a disk that was missing). */

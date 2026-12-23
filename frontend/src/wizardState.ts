@@ -1,7 +1,7 @@
 // What the wizard keeps of the user's work when going back and forward between its steps. Its imports need the
 // extension .ts: scripts/test-wizard.mts runs it in Node.
 import { pickBreakpoint, speciesStatus, type Isolate } from "./breakpointSpecies.ts";
-import type { Breakpoint, Circle } from "./api";
+import type { Breakpoint, Circle, Identification } from "./api";
 
 export interface Disk extends Circle { id: string }
 
@@ -61,6 +61,10 @@ export function keepReadings(fresh: Reading[], previous: Reading[]): Reading[] {
       microcolonies: p.microcolonies, interpretation: p.interpretation, checked: p.checked && sameScale };
   });
 }
+
+/** Content printed on a disk ("30" on a CTX 30), if the chosen antibiotic is one of those read on it. */
+export const printedContent = (r: Identification | undefined, antibiotic: number | null): string | null =>
+  /^[\d.-]+$/.exec(r?.suggestions?.find((s) => s.antibiotic_id === antibiotic)?.code.split(" ").pop() ?? "")?.[0] ?? null;
 
 export const organismKey = (o: Isolate) => [o.family, o.genus, o.species, o.indication ?? ""].join("|");
 
