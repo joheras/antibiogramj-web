@@ -121,6 +121,7 @@ export interface Identification {
   confidence?: number | null;             // OCR log-likelihood ratio, 0 = perfect
   code_read?: string | null;
   text_read?: string | null;
+  no_reader?: boolean;                    // browser: the text reader could not be loaded, templates only
   /** ``other_content``: disk content of the catalogue antibiotic when it is not the printed one ("5" for a CTX 30 disk). */
   suggestions?: { antibiotic_id: number; code: string; confidence: number; other_content?: string | null }[];
 }

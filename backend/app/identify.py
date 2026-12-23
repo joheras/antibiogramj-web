@@ -76,8 +76,8 @@ def identify_disks(db: Session, user_id: int, crops: list[np.ndarray], family_id
         if crop.size == 0:
             return Identification(antibiotic_id=None, score=0, review=True)
         template_id, score = best_match(crop, templates)
-        if reader is None:   # OCR not available: templates only, as before
-            return Identification(antibiotic_id=template_id, score=score, source="template" if template_id else None)
+        if reader is None:   # OCR not available: templates only, always to be reviewed
+            return Identification(antibiotic_id=template_id, score=score, review=True, source="template" if template_id else None)
         reading: Reading = reader.read(crop, lex)
         suggestions: list[Suggestion] = []
         for c in reading.candidates:

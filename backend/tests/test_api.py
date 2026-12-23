@@ -141,7 +141,7 @@ def test_full_analysis_flow(alice, bob):
     finally:
         settings.ocr_enabled = True
     assert [x["antibiotic_id"] for x in plain] == ids
-    assert all(x["source"] == "template" and not x["review"] and not x["suggestions"] for x in plain)
+    assert all(x["source"] == "template" and x["review"] and not x["suggestions"] for x in plain)
 
     # 5. halos
     body = {"disks": disks, "antibiotic_ids": ids, "family_id": families["Enterobacteriaceae"],

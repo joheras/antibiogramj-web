@@ -21,6 +21,7 @@ import { experimentWorkbook } from "../excel";
 import { FREE_TEXT_TESTS, organismOf, SUPPLEMENTARY_TESTS } from "../expertRules";
 import { qcStrain } from "../qc";
 import { reportProgress } from "../progress";
+import { engine } from "./engine";
 
 // ------------------------------------------------------------------ catalogue
 const catalog = catalogJson as unknown as {
@@ -320,30 +321,11 @@ async function deletePlates(tx: IDBTransaction, plates: PlateRec[]) {
 }
 
 // ------------------------------------------------------------------- worker
-let worker: Worker | null = null;
-let seq = 0;
-const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+const request = engine(() => new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }), reportProgress,
+  (message) => new ApiError(422, message));
 
 function call<K extends keyof Commands>(cmd: K, args: Parameters<Commands[K]>[0]): ReturnType<Commands[K]> {
-  if (!worker) {
-    worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = (e: MessageEvent<{ id: number; result?: unknown; error?: string; progress?: string }>) => {
-      if (e.data.progress !== undefined) return reportProgress(e.data.progress);
-      const p = pending.get(e.data.id);
-      pending.delete(e.data.id);
-      if (e.data.error !== undefined) p?.reject(new ApiError(422, e.data.error));
-      else p?.resolve(e.data.result);
-    };
-    worker.onerror = (e) => {
-      for (const p of pending.values()) p.reject(new Error(e.message || "The analysis engine failed to load"));
-      pending.clear();
-    };
-  }
-  const id = ++seq;
-  return new Promise<unknown>((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    worker!.postMessage({ id, cmd, args });
-  }) as ReturnType<Commands[K]>;
+  return request(cmd, args) as ReturnType<Commands[K]>;
 }
 
 /** Lexicon entry -> catalogue antibiotic: same printed content, then with breakpoints, then lowest id
@@ -355,9 +337,9 @@ function resolveEntry(entry: LexiconEntry, withBreakpoints: Set<number>): number
   return rows[0]?.id ?? null;
 }
 
-/** OCR if confident, otherwise templates (to be reviewed); OCR candidates as suggestions (identify_disks). */
+/** OCR if confident, otherwise templates (to be reviewed, also when the reader could not be loaded); OCR candidates as suggestions (identify_disks). */
 function decide(r: Awaited<ReturnType<Commands["identify"]>>[number], context?: { family_id: number; standard_id: number }): Identification {
-  if (!r.ocr) return { antibiotic_id: r.antibioticId, score: r.score, source: r.antibioticId !== null ? "template" : null, review: false, suggestions: [] };
+  if (!r.ocr) return { antibiotic_id: r.antibioticId, score: r.score, source: r.antibioticId !== null ? "template" : null, review: true, suggestions: [] };
   const withBreakpoints = new Set(context ? catalog.breakpoints
     .filter((b) => b.standard_id === context.standard_id && b.family_id === context.family_id).map((b) => b.antibiotic_id) : []);
   const suggestions: NonNullable<Identification["suggestions"]> = [];
@@ -741,7 +723,8 @@ export const localApi: Api = {
     const res = await call("identify", { uploadId: id, disks, ocr: { modelUrl, lexicon: catalog.disk_codes.lexicon } });
     const ms = res.filter((r) => r.ocr).map((r) => r.ms);
     if (ms.length) console.info(`OCR: ${Math.round(ms.reduce((a, b) => a + b, 0) / ms.length)} ms per disk (${ms.length} disks)`);
-    return { results: res.map((r) => decide(r, context)) };
+    const no_reader = res.length > 0 && !ms.length;
+    return { results: res.map((r) => ({ ...decide(r, context), no_reader })) };
   },
 
   async halos(id, data) {

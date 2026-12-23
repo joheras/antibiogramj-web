@@ -297,6 +297,7 @@ const commands = {
 };
 
 export type Commands = typeof commands;
+self.postMessage({ ready: true }); // the file was downloaded (engine.ts)
 
 self.onmessage = async (e: MessageEvent<{ id: number; cmd: keyof Commands; args: never }>) => {
   const { id, cmd, args } = e.data;

@@ -485,6 +485,11 @@ export default function WizardPage() {
             <h2>Antibiotics</h2>
             <p className="help">The codes printed on the disks are read automatically. Check the ones marked “check” and correct any mistake: AntibiogramJ learns from your confirmed choices.
               Mark <b>blank</b> the blank disks impregnated in your lab and choose their antibiotic (<Link to="/antibiotics">your antibiotics</Link>). The same antibiotic may be on several disks.</p>
+            {idents.some((r) => r.no_reader) && (
+              <p className="note">The reader of the printed codes could not be loaded: the disks were only compared with the stored
+                images, which is less reliable. Check your connection and <button className="link" onClick={toAntibiotics} disabled={!!busy}>read
+                the codes again</button> (it replaces the antibiotics below), or check every disk.</p>
+            )}
             <div className="ab-list">
               {disks.map((d, i) => {
                 const blank = blankDisks.has(d.id);
