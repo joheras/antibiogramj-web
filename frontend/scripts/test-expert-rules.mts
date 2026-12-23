@@ -3,7 +3,8 @@
 //   node --experimental-strip-types --no-warnings scripts/test-expert-rules.mts
 import fs from "node:fs";
 import type { Antibiogram, Breakpoint, Measurement } from "../src/api.ts";
-import { evaluate, type EsblStatus } from "../src/expertRules.ts";
+import { pickBreakpoint } from "../src/breakpointSpecies.ts";
+import { evaluate, organismOf, type EsblStatus } from "../src/expertRules.ts";
 
 const catalog = JSON.parse(fs.readFileSync(new URL("../src/browser/catalog.json", import.meta.url), "utf8"));
 const eucast = catalog.standards.find((s: { name: string; version: string }) => s.name === "EUCAST" && s.version === "16.1");
@@ -24,9 +25,13 @@ function isolate(familyName: string, genus: string, species: string, results: [s
     const bps: Breakpoint[] = catalog.breakpoints.filter((b: Breakpoint) => b.standard_id === eucast.id && b.family_id === family.id
       && catalog.antibiotics.find((a: { id: number }) => a.id === b.antibiotic_id).name === name && b.available
       && (!kase || b.case.includes(kase)));
-    const bp = bps[0];
+    // the breakpoint of the species, like the app; the first one when the case does not depend on it
+    const bp = pickBreakpoint(bps, name, organismOf({ family, genus, species })) ?? undefined;
     const antibiotic = bp ? catalog.antibiotics.find((a: { id: number }) => a.id === bp.antibiotic_id)
-      : catalog.antibiotics.find((a: { name: string }) => a.name === name);
+      // no breakpoint: the disk listed for the family with a note, otherwise any disk of the antibiotic
+      : catalog.antibiotics.find((a: { id: number; name: string }) => a.name === name && catalog.breakpoints.some((b: Breakpoint) =>
+        b.antibiotic_id === a.id && b.family_id === family.id && b.standard_id === eucast.id))
+        ?? catalog.antibiotics.find((a: { name: string }) => a.name === name);
     if (!antibiotic) throw new Error(`antibiotic ${name}`);
     return { id: nextId++, antibiotic, breakpoint: bp ?? null, standard_id: eucast.id, disk_cx: 0, disk_cy: 0, disk_r: 0,
       halo_r: 0, diameter_mm: d, category: categorise(d, bp), microcolonies: false, interpretation: "" };
@@ -150,6 +155,46 @@ check("ESBL producer, policy not chosen: as tested", esblIsolate({}), [], {}, ["
 check("ESBL excluded manually: as tested, with the reason", esblIsolate({ esbl_report: "resistant" }), ["ESBL reporting"], {}, [],
   { status: "negative", manual: true, reason: "chromosomal enzyme" });
 check("ESBL policy without ESBL status (no phenotype): as tested", esblIsolate({ esbl_report: "resistant" }), [], {}, ["ESBL reporting"]);
+
+check("E. faecium with high-level aminoglycoside resistance (diameter in a note)", isolate("Enterococcus spp.", "Enterococcus", "faecium", [
+  ["Gentamicin", 6], ["Streptomycin", 6]]), ["ER Enterococcus 2", "ER Enterococcus 3"]);
+{
+  const kinds = (d1: number, d2: number) => evaluate(isolate("Enterococcus spp.", "Enterococcus", "faecalis", [["Gentamicin", d1], ["Streptomycin", d2]]), eucast)
+    .rules.filter((r) => /Enterococcus [23]$/.test(r.id)).map((r) => r.kind);
+  const ok = kinds(7, 13).every((k) => k === "warning") && kinds(8, 14).every((k) => k === "inference") && kinds(8, 14).length === 2;
+  console.log(`${ok ? "ok  " : "FAIL"} limits of the high-level aminoglycoside screens`);
+  failures += ok ? 0 : 1;
+}
+{
+  // Saved by an earlier version with the breakpoint of S. aureus.
+  const old = isolate("Staphylococcus spp.", "Staphylococcus", "aureus", [["Gentamicin", 20]]);
+  check("S. epidermidis with the gentamicin breakpoint of S. aureus", { ...old, species: "epidermidis" }, ["Breakpoint of other species"]);
+  check("Staphylococcus of unknown species with the breakpoint of S. aureus", { ...old, species: "" }, ["Breakpoint depends on species"]);
+  check("S. aureus with its breakpoint", old, [], {}, ["Breakpoint of other species", "Breakpoint depends on species"]);
+}
+{
+  const a = isolate("Enterobacteriaceae", "Escherichia", "coli", [["Nitrofurantoin", 20]]);
+  check("Nitrofurantoin in a systemic infection", { ...a, indication: "systemic" }, ["Breakpoint of other indication"]);
+  check("Nitrofurantoin in an uncomplicated UTI", { ...a, indication: "uti" }, [], {}, ["Breakpoint of other indication"]);
+}
+{
+  const a = isolate("Enterobacteriaceae", "Escherichia", "coli", [["Ceftazidime", 26]]);
+  check("Ceftazidime in meningitis", { ...a, indication: "meningitis" }, ["Breakpoint not for meningitis"]);
+  check("Ceftazidime without indication", a, [], {}, ["Breakpoint not for meningitis"]);
+}
+check("Salmonella: pefloxacin gives the ciprofloxacin result", isolate("Enterobacteriaceae", "Salmonella", "enterica", [["Ciprofloxacin", 20], ["Pefloxacin", 28]]),
+  ["ER Salmonella 3"], { Ciprofloxacin: "S" });
+const NO_DISK = "No disk breakpoint (ciprofloxacin)";
+check("Salmonella: ciprofloxacin disk without pefloxacin", isolate("Enterobacteriaceae", "Salmonella", "enterica", [["Ciprofloxacin", 26]]), [NO_DISK]);
+check("Salmonella: ciprofloxacin with pefloxacin", isolate("Enterobacteriaceae", "Salmonella", "enterica", [["Ciprofloxacin", 26], ["Pefloxacin", 28]]), [], {}, [NO_DISK]);
+check("E. coli: ciprofloxacin", isolate("Enterobacteriaceae", "Escherichia", "coli", [["Ciprofloxacin", 26]]), [], {}, [NO_DISK]);
+check("S. haemolyticus: benzylpenicillin", isolate("Staphylococcus spp.", "Staphylococcus", "haemolyticus", [["Benzylpenicillin", 28]]), ["No disk breakpoint (benzylpenicillin)"]);
+const EDGE = "Penicillin zone edge";
+check("S. aureus: benzylpenicillin, edge not examined", isolate("Staphylococcus spp.", "Staphylococcus", "aureus", [["Benzylpenicillin", 28]]), [EDGE]);
+check("S. aureus: benzylpenicillin, sharp edge", isolate("Staphylococcus spp.", "Staphylococcus", "aureus", [["Benzylpenicillin", 28]],
+  { penicillin_zone_edge: "sharp" }), [EDGE], { Benzylpenicillin: "R" });
+check("S. aureus: benzylpenicillin, fuzzy edge", isolate("Staphylococcus spp.", "Staphylococcus", "aureus", [["Benzylpenicillin", 28]],
+  { penicillin_zone_edge: "fuzzy" }), [], {}, [EDGE]);
 
 console.log(failures ? `\n${failures} case(s) failed` : "\nAll cases passed");
 process.exit(failures ? 1 : 0);

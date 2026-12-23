@@ -15,7 +15,8 @@ from ..excel import experiment_workbook
 from ..models import Antibiogram, Antibiotic, Breakpoint, Experiment, Family, Measurement, Plate, Standard, User
 from ..schemas import (AntibiogramUpdate, ExperimentDetail, ExperimentIn, ExperimentOut, ExperimentSummary, PlateIn,
                        PlateOut, ReinterpretIn)
-from ..standards import CATEGORIES, breakpoint_candidates, categorise, pick_breakpoint
+from ..species import pick_breakpoint
+from ..standards import CATEGORIES, breakpoint_candidates, categorise, changed_case, set_by_hand
 from ..templates import learn
 from .analysis import diameter_mm, get_upload, px_per_mm
 from .custom import visible_antibiotics
@@ -157,7 +158,7 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
         for a in source.antibiograms:
             antibiogram = Antibiogram(experiment_id=copy.id, family_id=a.family_id, genus=a.genus, species=a.species,
                                       strain=a.strain, sample=a.sample, comments=a.comments,
-                                      supplementary_tests=dict(a.supplementary_tests or {}), qc_strain=a.qc_strain,
+                                      supplementary_tests=dict(a.supplementary_tests or {}), qc_strain=a.qc_strain, indication=a.indication,
                                       created_at=a.created_at)
             db.add(antibiogram)
             db.flush()
@@ -181,11 +182,12 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
                                 break
                     breakpoint = next((b for b in candidates if b.id == m.breakpoint_id), None) if m.antibiotic.custom \
                         else None
-                    breakpoint = breakpoint or pick_breakpoint(candidates, m.breakpoint.case if m.breakpoint else None)
+                    breakpoint = breakpoint or pick_breakpoint(candidates, m.antibiotic.name, a.family.name, a.genus, a.species,
+                                                                a.indication, m.breakpoint.case if m.breakpoint else None)
                     category = categorise(m.diameter_mm, breakpoint, standard)
                     if m.original_standard_id is None:
                         original = (m.standard_id, m.category,
-                                    m.category != categorise(m.diameter_mm, m.breakpoint, m.standard))
+                                    set_by_hand(m.category, m.diameter_mm, m.breakpoint, m.standard))
                     else:
                         original = (m.original_standard_id, m.original_category, m.original_overridden)
                     db.add(Measurement(plate_id=plate.id, antibiotic_id=antibiotic_id, standard_id=standard.id,
@@ -194,7 +196,8 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
                                        diameter_mm=m.diameter_mm, category=category, microcolonies=m.microcolonies,
                                        interpretation=m.interpretation, blank_disk=bool(m.blank_disk),
                                        original_standard_id=original[0],
-                                       original_category=original[1], original_overridden=original[2]))
+                                       original_category=original[1], original_overridden=original[2],
+                                       previous_case=None if m.antibiotic.custom else changed_case(m.breakpoint, breakpoint)))
                     annotations.append({
                         "disk": cvp.Circle(m.disk_cx, m.disk_cy, m.disk_r), "halo_r": m.halo_r,
                         "code": m.antibiotic.code, "category": category,
@@ -270,10 +273,12 @@ def create_plate(body: PlateIn, db: Session = Depends(get_db), user: User = Depe
     db.flush()
 
     annotations = []
+    family = db.get(Family, antibiogram.family_id)
     for m in body.measurements:
         candidates = breakpoint_candidates(db, standard.id, antibiogram.family_id, antibiotics[m.antibiotic_id])
         if m.breakpoint_id is None:
-            breakpoint = candidates[0] if candidates else None
+            breakpoint = pick_breakpoint(candidates, antibiotics[m.antibiotic_id].name, family.name, antibiogram.genus,
+                                         antibiogram.species, antibiogram.indication)
         else:
             breakpoint = next((b for b in candidates if b.id == m.breakpoint_id), None)
             if breakpoint is None:

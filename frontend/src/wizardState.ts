@@ -1,0 +1,64 @@
+// What the wizard keeps of the user's work when going back and forward between its steps. Its imports need the
+// extension .ts: scripts/test-wizard.mts runs it in Node.
+import { pickBreakpoint, speciesStatus, type Isolate } from "./breakpointSpecies.ts";
+import type { Breakpoint, Circle } from "./api";
+
+export interface Disk extends Circle { id: string }
+
+/** The antibiotic of a disk, with the position where the disk was then. */
+export interface Choice { antibiotic_id: number | null; cx: number; cy: number }
+/** By disk id: disks can be deleted, added or detected again, so their place in the list identifies nothing. */
+export type Choices = Record<string, Choice>;
+
+export const choicesOf = (disks: Disk[], ids: (number | null)[]): Choices =>
+  Object.fromEntries(disks.map((d, i) => [d.id, { antibiotic_id: ids[i], cx: d.cx, cy: d.cy }]));
+
+/** The antibiotic of every disk: the one it already had, or the one just read if it is new or was moved elsewhere. */
+export function keepChoices(disks: Disk[], read: (number | null)[], previous: Choices): (number | null)[] {
+  return disks.map((d, i) => {
+    const p = previous[d.id];
+    return p && p.antibiotic_id !== null && Math.hypot(p.cx - d.cx, p.cy - d.cy) <= d.r ? p.antibiotic_id : read[i];
+  });
+}
+
+export interface Reading {
+  halo_r: number;
+  breakpoints: Breakpoint[];
+  breakpoint_id: number | null;
+  categoryOverride: string | null;
+  microcolonies: boolean;
+  interpretation: string;
+  checked: boolean;
+  /** The disk, antibiotic, scale and organism (family, genus and species) it was measured with. */
+  of: { disk: Disk; antibiotic_id: number; px_per_mm: number; organism: string };
+}
+
+/** The new readings, keeping the user's review of the disks that did not change. A disk with another antibiotic,
+ *  or of another organism, keeps its zone but not its breakpoint or category; with another scale it must be checked again. */
+export function keepReadings(fresh: Reading[], previous: Reading[]): Reading[] {
+  const before = new Map(previous.map((r) => [r.of.disk.id, r]));
+  return fresh.map((r) => {
+    const p = before.get(r.of.disk.id), a = r.of.disk, b = p?.of.disk;
+    if (!p || !b || a.cx !== b.cx || a.cy !== b.cy || a.r !== b.r) return r;
+    if (p.of.antibiotic_id !== r.of.antibiotic_id || p.of.organism !== r.of.organism)
+      return { ...r, halo_r: p.halo_r, microcolonies: p.microcolonies, interpretation: p.interpretation };
+    const sameScale = Math.abs(p.of.px_per_mm / r.of.px_per_mm - 1) < 0.001;
+    return { ...r, halo_r: p.halo_r, breakpoint_id: p.breakpoint_id, categoryOverride: sameScale ? p.categoryOverride : null,
+      microcolonies: p.microcolonies, interpretation: p.interpretation, checked: p.checked && sameScale };
+  });
+}
+
+export const organismKey = (o: Isolate) => [o.family, o.genus, o.species, o.indication ?? ""].join("|");
+
+/** The readings after giving another species or indication: with the same indication, a breakpoint for the species is
+ *  kept (the user may have chosen it); otherwise it is chosen again, and the antibiotic must be checked again. */
+export function withOrganism(readings: Reading[], o: Isolate, nameOf: (antibioticId: number) => string): Reading[] {
+  return readings.map((r) => {
+    const name = nameOf(r.of.antibiotic_id), of = { ...r.of, organism: organismKey(o) };
+    const current = r.breakpoints.find((b) => b.id === r.breakpoint_id);
+    const sameIndication = (r.of.organism.split("|")[3] ?? "") === (o.indication ?? "");
+    if (current && sameIndication && speciesStatus(current, name, o) === "yes") return { ...r, of };
+    const breakpoint_id = pickBreakpoint(r.breakpoints, name, o)?.id ?? null;
+    return breakpoint_id === r.breakpoint_id ? { ...r, of } : { ...r, of, breakpoint_id, categoryOverride: null, checked: false };
+  });
+}

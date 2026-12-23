@@ -15,6 +15,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import qc
+from .indication import restrictions
 from .models import Experiment
 from .standards import family_label
 
@@ -46,6 +47,9 @@ def _category(category: str, standard) -> str:
     return "Susceptible, increased exposure" if category == "Intermediate" and increased else category
 
 
+INDICATION_LABEL = {"": "", "uti": "Uncomplicated UTI", "urinary": "Infection originating from the urinary tract",
+                    "systemic": "Systemic infection", "meningitis": "Meningitis", "endocarditis": "Endocarditis",
+                    "pneumonia": "Pneumonia"}  # frontend/src/indication.ts
 CUSTOM_LABEL = "Custom breakpoints (lab-defined, not EUCAST/CLSI)"
 
 
@@ -96,7 +100,8 @@ def experiment_workbook(experiment: Experiment) -> bytes:
     _header(ws, 6, ["Antibiogram", "Family", "Genus", "Species", "Strain", "Sample", "Plate", "Antibiotic",
                     "Antibiotic class", "Code", "Disk content", "Diameter (mm)", "Category", "Microcolonies", "Interpretation",
                     "Breakpoint case", "S limit (mm)", "R limit (mm)", "QC strain", "QC range (mm)", "QC target",
-                    "QC result", "Standard", "Original standard", "Original category", "Blank disk"])
+                    "QC result", "Standard", "Original standard", "Original category", "Blank disk", "Indication",
+                    "Restrictions of the breakpoint"])
     for a in experiment.antibiograms:
         strain = qc.strain(a.qc_strain)
         for p in a.plates:
@@ -108,12 +113,14 @@ def experiment_workbook(experiment: Experiment) -> bytes:
                            m.antibiotic.code, m.antibiotic.disk_content, m.diameter_mm,
                            _category(m.category, experiment.standard),
                            "Yes" if m.microcolonies else "No", m.interpretation,
-                           m.breakpoint.case if m.breakpoint else "", _limit(m.breakpoint, "susceptible"),
+                           (m.breakpoint.case if m.breakpoint else "")
+                           + (f" [CHECK: was \"{m.previous_case}\"]" if m.previous_case else ""), _limit(m.breakpoint, "susceptible"),
                            _limit(m.breakpoint, "resistant"), *qc_cells, _standard(m),
                            f"{original.name} {original.version}" if original else "",
                            (_category(m.original_category, original)
                             + (" (set manually)" if m.original_overridden else "")) if original else "",
-                           "Yes" if m.blank_disk else "No"])
+                           "Yes" if m.blank_disk else "No", INDICATION_LABEL[a.indication or ""],
+                           "; ".join(restrictions(m.breakpoint.case, m.breakpoint.comments)) if m.breakpoint and m.breakpoint.available else ""])
                 fill = _CATEGORY_FILL.get(m.category)
                 if fill:
                     ws.cell(row=ws.max_row, column=13).fill = fill

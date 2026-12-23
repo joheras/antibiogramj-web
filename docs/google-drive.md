@@ -57,6 +57,9 @@ The **Inbox** also has a local import queue (no cloud) for photos copied to the 
     both changed, or a read-only shared experiment was edited here → the Drive version stays as the experiment and
     the local version becomes a separate experiment *"<name> (conflict copy, <device> <date>)"* (or *"my copy"*),
     which syncs as a new experiment. Nothing is overwritten without a copy.
+  * Only what the user deletes is deleted in Drive (`src/browser/deletions.ts` keeps the uids). An experiment missing
+    for another reason, e.g. a browser that lost its database, is downloaded again.
+  * An experiment changed here while the sync runs is neither replaced nor deleted: it is left for the next sync.
   * Deletions: an experiment deleted locally whose file is unchanged turns its file into a tombstone (small JSON,
     `deleted=1`; the file is not trashed, so the other computers learn about it), and the other computers delete
     it if they had not changed it; if they had, the edit wins and the experiment comes back. A file removed by hand

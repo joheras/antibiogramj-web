@@ -40,10 +40,12 @@ def init_db() -> None:
 # existing tables.
 ADDED_COLUMNS = [("antibiograms", "supplementary_tests", "JSON"),
                  ("antibiograms", "qc_strain", "VARCHAR(50) NOT NULL DEFAULT ''"),
+                 ("antibiograms", "indication", "VARCHAR(20) NOT NULL DEFAULT ''"),
                  ("experiments", "reinterpreted_from", "VARCHAR(250)"),
                  ("measurements", "original_standard_id", "INTEGER REFERENCES standards(id)"),
                  ("measurements", "original_category", "VARCHAR(45)"),
                  ("measurements", "original_overridden", "BOOLEAN"),
+                 ("measurements", "previous_case", "VARCHAR(500)"),
                  ("antibiotics", "owner_id", "INTEGER REFERENCES users(id)"),
                  ("measurements", "blank_disk", "BOOLEAN")]
 

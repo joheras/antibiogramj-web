@@ -140,6 +140,7 @@ class Antibiogram(Base):
     supplementary_tests: Mapped[dict] = mapped_column(JSON, default=dict)
     # EUCAST QC strain (e.g. "ATCC 25922", see app/qc.py) or "" for a clinical isolate
     qc_strain: Mapped[str] = mapped_column(String(50), default="")
+    indication: Mapped[str] = mapped_column(String(20), default="")  # indication.INDICATIONS
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     experiment: Mapped[Experiment] = relationship(back_populates="antibiograms")
@@ -193,6 +194,8 @@ class Measurement(Base):
     original_standard_id: Mapped[int | None] = mapped_column(ForeignKey("standards.id"), nullable=True)
     original_category: Mapped[str | None] = mapped_column(String(45), nullable=True)
     original_overridden: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Reinterpretations: case of the breakpoint used before, when the new standard has no breakpoint for it.
+    previous_case: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     plate: Mapped[Plate] = relationship(back_populates="measurements")
     antibiotic: Mapped[Antibiotic] = relationship()

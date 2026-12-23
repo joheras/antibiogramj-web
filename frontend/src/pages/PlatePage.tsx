@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { antibioticCounts, api, CUSTOM_BREAKPOINTS_LABEL, download, standardLabel, type Antibiogram, type Plate } from "../api";
-import AntibioticTags from "../components/AntibioticTags";
+import AntibioticTags, { CaseWarning, RestrictionTags } from "../components/AntibioticTags";
 import { useImageUrl } from "../components/AsyncImage";
 import CategoryBadge from "../components/CategoryBadge";
 import PhenotypesPanel from "../components/PhenotypesPanel";
@@ -102,8 +102,9 @@ export default function PlatePage() {
                 ...g.rows.map(({ m }) => (
                 <tr key={m.id}>
                   <td>{m.antibiotic.name} <span className="muted">{m.antibiotic.disk_content}</span>
-                    <AntibioticTags m={m} count={counts.get(m.antibiotic.id)} />
-                    {m.breakpoint?.case && <div className="muted small">{m.breakpoint.case}</div>}</td>
+                    <AntibioticTags m={m} count={counts.get(m.antibiotic.id)} /><RestrictionTags breakpoint={m.breakpoint} />
+                    {m.breakpoint?.case && <div className="muted small">{m.breakpoint.case}</div>}
+                    <CaseWarning m={m} /></td>
                   <td className="muted small">{antibioticClass(m.antibiotic)}</td>
                   <td className="num">{m.diameter_mm.toFixed(1)} mm</td>
                   {qc && <td><QcCell strain={qc} measurement={m} /></td>}

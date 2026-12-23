@@ -2,14 +2,17 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   api, bacteriaLabel, breakpointFamily, categorise, CATEGORIES, categoryLabel, familyLabel, type BacteriaIn,
-  type Breakpoint, type Circle, type Identification,
+  type Circle, type Identification,
   type ExperimentDetail, type UploadResult,
 } from "../api";
+import { IndicationSelect, RestrictionTags } from "../components/AntibioticTags";
+import { indicationFit, indicationLabel } from "../indication";
+import { speciesStatus, type Isolate } from "../breakpointSpecies";
 import { antibioticGroups } from "../customAntibiotics";
 import CategoryBadge from "../components/CategoryBadge";
 import { exampleBacteria, exampleFile } from "../example";
 import { clearHandoff, currentHandoff, plateSaved } from "../handoff";
-import { genusSuggestions, speciesSuggestions } from "../expertRules";
+import { genusSuggestions, organismOf, speciesSuggestions } from "../expertRules";
 import { useImageUrl } from "../components/AsyncImage";
 import ImageEditor, { type EditorCircle } from "../components/ImageEditor";
 import AntibioticSelect from "../components/AntibioticSelect";
@@ -20,21 +23,11 @@ import { QcCell, QcStrainSelect } from "../components/Qc";
 import { qcFamily, qcResult, qcStrain, QC_SOURCE } from "../qc";
 import { onProgress } from "../progress";
 import { useSession } from "../session";
+import { choicesOf, keepChoices, keepReadings, organismKey, withOrganism, type Choices, type Disk, type Reading } from "../wizardState";
 import { Legend } from "./PlatePage";
 
 const STEPS = ["Organism & image", "Pre-processing", "Disks", "Antibiotics", "Inhibition zones"];
 const COLORS = { disk: "#ff00ff", halo: "#ffd400", s: "#2f6fff", r: "#ff3030", crop: "#00e0ff", done: "#2ecc71" };
-
-interface Disk extends Circle { id: string }
-interface Reading {
-  halo_r: number;
-  breakpoints: Breakpoint[];
-  breakpoint_id: number | null;
-  categoryOverride: string | null;
-  microcolonies: boolean;
-  interpretation: string;
-  checked: boolean;
-}
 
 let nextId = 0;
 const newId = () => `d${++nextId}`;
@@ -55,7 +48,7 @@ export default function WizardPage() {
 
   // Step 0
   const [target, setTarget] = useState<"new" | number>("new");
-  const [bacteria, setBacteria] = useState<BacteriaIn>({ family_id: 0, genus: "", species: "", strain: "", sample: "", comments: "", qc_strain: "" });
+  const [bacteria, setBacteria] = useState<BacteriaIn>({ family_id: 0, genus: "", species: "", strain: "", sample: "", comments: "", qc_strain: "", indication: "" });
   const [file, setFile] = useState<File | null>(null);
   const [upload, setUpload] = useState<UploadResult | null>(null);
   // Step 1
@@ -75,6 +68,7 @@ export default function WizardPage() {
   const [diskMm, setDiskMm] = useState(6);
   // Step 3
   const [antibioticIds, setAntibioticIds] = useState<(number | null)[]>([]);
+  const [choices, setChoices] = useState<Choices>({}); // antibioticIds by disk, as they were on leaving step 3
   const [idents, setIdents] = useState<Identification[]>([]);
   // Blank disks impregnated by the lab (by disk id): chosen by hand, not identified nor learned.
   const [blankDisks, setBlankDisks] = useState<Set<string>>(new Set());
@@ -117,6 +111,21 @@ export default function WizardPage() {
   useEffect(() => { setTurns(0); setDonePlates([]); }, [file]);
 
   const familyId = target === "new" ? bacteria.family_id : exp?.antibiograms.find((a) => a.id === target)?.family.id ?? 0;
+
+  // The organism of the plate: it selects the breakpoints.
+  const chosenAntibiogram = target === "new" ? null : exp?.antibiograms.find((a) => a.id === target);
+  const { genus, species, indication = "" } = chosenAntibiogram ?? bacteria;
+  const isolate = organismOf({ family: { name: catalog.families.find((f) => f.id === familyId)?.name ?? "" }, genus, species, indication });
+  /** Its breakpoint depends on the species, and nobody has chosen one. */
+  const undecided = (r: Reading) => r.breakpoint_id === null && !r.categoryOverride
+    && r.breakpoints.some((b) => indicationFit(b.case, indication) !== "other" && speciesStatus(b, catalog.antibioticById.get(r.of.antibiotic_id)?.name ?? "", isolate) === "unknown");
+
+  /** Genus, species and indication given in the last step: only the breakpoints change. */
+  const setOrganism = target !== "new" ? null : (g: string, s: string, i: string) => {
+    setBacteria({ ...bacteria, genus: g, species: s, indication: i });
+    const o = organismOf({ family: { name: catalog.families.find((f) => f.id === familyId)?.name ?? "" }, genus: g, species: s, indication: i });
+    setReadings((rs) => withOrganism(rs, o, (id) => catalog.antibioticById.get(id)?.name ?? ""));
+  };
 
   async function run(message: string, fn: () => Promise<void>) {
     setBusy(message);
@@ -173,9 +182,8 @@ export default function WizardPage() {
       ? (await api.identify(upload!.upload_id, toRead, familyId && exp ? { family_id: familyId, standard_id: exp.standard.id } : undefined)).results
       : [];
     const res = { results: disks.map((d): Identification => (blankDisks.has(d.id) ? { antibiotic_id: null, score: 0 } : read[toRead.indexOf(d)])) };
-    const ids = res.results.map((r) => r.antibiotic_id);
     // Keep the user's previous choices when coming back to this step.
-    setAntibioticIds(ids.map((id, i) => (antibioticIds.length === disks.length && antibioticIds[i] !== null ? antibioticIds[i] : id)));
+    setAntibioticIds(keepChoices(disks, res.results.map((r) => r.antibiotic_id), choices));
     setIdents(res.results);
     setStep(3);
   });
@@ -184,13 +192,16 @@ export default function WizardPage() {
     if (antibioticIds.some((x) => x === null)) throw new Error("Choose the antibiotic of every disk");
     const ids = antibioticIds as number[]; // the same antibiotic may be on several disks
     const res = await api.halos(upload!.upload_id, {
-      disks, antibiotic_ids: ids, family_id: familyId, standard_id: exp!.standard.id, disk_mm: diskMm,
+      disks, antibiotic_ids: ids, family_id: familyId, standard_id: exp!.standard.id, genus, species, indication, disk_mm: diskMm,
     });
     setPxPerMm(res.px_per_mm);
-    setReadings(res.results.map((r) => ({
+    const fresh = res.results.map((r, i): Reading => ({
       halo_r: r.halo_r, breakpoints: r.breakpoints, breakpoint_id: r.breakpoint_id, categoryOverride: null,
       microcolonies: false, interpretation: "", checked: false,
-    })));
+      of: { disk: disks[i], antibiotic_id: ids[i], px_per_mm: res.px_per_mm, organism: organismKey(isolate) },
+    }));
+    setReadings(keepReadings(fresh, readings));
+    setChoices(choicesOf(disks, ids));
     setSelected(disks[0]?.id ?? null);
     setStep(4);
   });
@@ -199,6 +210,8 @@ export default function WizardPage() {
   const save = (another = false) => run("Saving the plate…", async () => {
     const unchecked = readings.filter((r) => !r.checked).length;
     if (unchecked && !confirm(`${unchecked} antibiotic(s) have not been checked. Save anyway?`)) return;
+    const open = readings.filter(undecided).length;
+    if (open && !confirm(`The breakpoint of ${open} antibiotic(s) depends on the species: they will be saved as "Not available". Save anyway?`)) return;
     const plate = await api.savePlate({
       upload_id: upload!.upload_id,
       antibiogram_id: target === "new" ? null : target,
@@ -229,6 +242,7 @@ export default function WizardPage() {
     setWorking(null);
     setDisks([]);
     setAntibioticIds([]);
+    setChoices({});
     setIdents([]);
     setReadings([]);
     setSelected(null);
@@ -388,6 +402,7 @@ export default function WizardPage() {
                   if (!on) choose(idents[i]?.antibiotic_id ?? null);
                 };
                 const auto = r && r.antibiotic_id !== null && r.antibiotic_id === antibioticIds[i];
+                const other = r?.suggestions?.find((s) => s.antibiotic_id === antibioticIds[i] && s.other_content);
                 const same = antibioticIds[i] !== null ? antibioticIds.flatMap((x, j) => (j !== i && x === antibioticIds[i] ? [j + 1] : [])) : [];
                 return (
                   <div key={d.id} className={`ab-row ${selected === d.id ? "sel" : ""}`} onClick={() => setSelected(d.id)}>
@@ -399,8 +414,9 @@ export default function WizardPage() {
                           <input type="checkbox" checked={blank} onChange={(e) => setBlank(e.target.checked)} /> blank
                         </label>
                         {auto && !r.review && <span className="auto" title={r.code_read ? `Code read: ${r.code_read}` : "Recognised automatically"}>auto</span>}
-                        {auto && r.review && <span className="auto review" title="Recognised by a stored template; the printed code could not be read with confidence">check</span>}
+                        {auto && r.review && <span className="auto review" title={r.source === "ocr" ? `Code read: ${r.code_read}` : "Recognised by a stored template; the printed code could not be read with confidence"}>check</span>}
                       </div>
+                      {other && <div className="note small">Printed <b>{other.code}</b>, but the breakpoints of the standard are for the disk of <b>{other.other_content}{/^[\d.-]+$/.test(other.other_content!) && " µg"}</b>: the zones are not comparable. Check the disk.</div>}
                       {same.length > 0 && <div className="muted small">Same antibiotic as disk {same.join(", ")}: every reading is kept.</div>}
                       {r?.review && !!r.suggestions?.length && (
                         <div className="ab-suggest">
@@ -417,7 +433,7 @@ export default function WizardPage() {
                 );
               })}
             </div>
-            <Nav onBack={() => setStep(2)} onNext={toHalos} busy={!!busy}>
+            <Nav onBack={() => { setChoices(choicesOf(disks, antibioticIds)); setStep(2); }} onNext={toHalos} busy={!!busy}>
               {selectedIndex >= 0 && (
                 <span className="nav-info"><span className="num-badge">{selectedIndex + 1}</span>
                   {antibioticIds[selectedIndex] !== null ? catalog.antibioticById.get(antibioticIds[selectedIndex]!)?.name : "—"}</span>
@@ -430,6 +446,7 @@ export default function WizardPage() {
       {step === 4 && working && (
         <HaloStep
           src={workingSrc} width={working.width} height={working.height} disks={disks} antibioticIds={antibioticIds as number[]}
+          isolate={isolate} undecided={undecided} setOrganism={setOrganism} genus={genus} species={species}
           readings={readings} setReadings={setReadings} pxPerMm={pxPerMm} diskMm={diskMm} exp={exp} target={target} qcId={bacteria.qc_strain}
           selected={selected} setSelected={setSelected} onBack={() => setStep(3)} onSave={() => save()}
           onSaveAnother={() => save(true)} busy={!!busy}
@@ -487,6 +504,11 @@ function StepOrganism({ exp, target, setTarget, bacteria, setBacteria, file, set
             </label>
             <label>Genus<input list="genus-list" value={bacteria.genus} onChange={set("genus")} maxLength={100} /></label>
             <label>Species<input list="species-list" value={bacteria.species} onChange={set("species")} maxLength={100} /></label>
+            <span className="muted small span2">Enter both: some breakpoints are only for some species.</span>
+            <label className="span2">Indication
+              <IndicationSelect value={bacteria.indication ?? ""} onChange={(indication) => setBacteria({ ...bacteria, indication })} />
+              <span className="muted small">Optional: some breakpoints are only for urinary infections, meningitis…</span>
+            </label>
             <label>Strain<input value={bacteria.strain} onChange={set("strain")} maxLength={100} /></label>
             <label>Sample<input value={bacteria.sample} onChange={set("sample")} maxLength={100} /></label>
             <label className="span2">Comments<textarea value={bacteria.comments} onChange={set("comments")} maxLength={1000} /></label>
@@ -523,7 +545,30 @@ function StepOrganism({ exp, target, setTarget, bacteria, setBacteria, file, set
 }
 
 // ------------------------------------------------------------------ step 4
-function HaloStep({ src, width, height, disks, antibioticIds, readings, setReadings, pxPerMm, diskMm, exp, target, qcId, selected, setSelected, onBack, onSave, onSaveAnother, busy }: {
+/** The organism in the last step: some breakpoints depend on the species or the indication. */
+function OrganismFields({ genus, species, indication, needed, onApply }: {
+  genus: string; species: string; indication: string; needed: boolean; onApply: (genus: string, species: string, indication: string) => void;
+}) {
+  const [g, setG] = useState(genus), [s, setS] = useState(species), [ind, setInd] = useState(indication);
+  return (
+    <details open={needed}>
+      <summary>Organism: <i>{[genus, species].filter(Boolean).join(" ") || "species not given"}</i>{indication && <> · {indicationLabel(indication)}</>}</summary>
+      {needed && <p className="note small">The breakpoints of some antibiotics depend on the species.</p>}
+      <form className="form-grid" onSubmit={(e) => { e.preventDefault(); onApply(g.trim(), s.trim(), ind); }}>
+        <label>Genus<input list="halo-genus" value={g} onChange={(e) => setG(e.target.value)} maxLength={100} /></label>
+        <label>Species<input list="halo-species" value={s} onChange={(e) => setS(e.target.value)} maxLength={100} /></label>
+        <label className="span2">Indication<IndicationSelect value={ind} onChange={setInd} /></label>
+        <button type="submit" disabled={g.trim() === genus && s.trim() === species && ind === indication}>Apply</button>
+      </form>
+      <datalist id="halo-genus">{genusSuggestions().map((x) => <option key={x} value={x} />)}</datalist>
+      <datalist id="halo-species">{speciesSuggestions(g).map((x) => <option key={x} value={x} />)}</datalist>
+    </details>
+  );
+}
+
+function HaloStep({ isolate, undecided, setOrganism, genus, species, src, width, height, disks, antibioticIds, readings, setReadings, pxPerMm, diskMm, exp, target, qcId, selected, setSelected, onBack, onSave, onSaveAnother, busy }: {
+  isolate: Isolate; undecided: (r: Reading) => boolean;
+  setOrganism: ((genus: string, species: string, indication: string) => void) | null; genus: string; species: string;
   src: string; width: number; height: number; disks: Disk[]; antibioticIds: number[]; readings: Reading[];
   setReadings: React.Dispatch<React.SetStateAction<Reading[]>>; pxPerMm: number; diskMm: number; exp: ExperimentDetail;
   target: "new" | number; qcId: string; selected: string | null; setSelected: (id: string | null) => void; onBack: () => void; onSave: () => void;
@@ -558,6 +603,10 @@ function HaloStep({ src, width, height, disks, antibioticIds, readings, setReadi
   });
 
   const b = bp(reading);
+  const status = (x: Reading["breakpoints"][number]) => speciesStatus(x, catalog.antibioticById.get(antibioticIds[idx])?.name ?? "", isolate);
+  const otherIndication = (x: Reading["breakpoints"][number]) => !x.custom && indicationFit(x.case, isolate.indication) === "other";
+  const noneFits = !b && reading.breakpoints.some((x) => x.available);
+  const organismName = [isolate.genus && isolate.genus[0].toUpperCase() + isolate.genus.slice(1), isolate.species].filter(Boolean).join(" ") || "this organism";
   const maxMm = Math.max(50, Math.ceil(diam(reading) + 5));
 
   return (
@@ -576,6 +625,7 @@ function HaloStep({ src, width, height, disks, antibioticIds, readings, setReadi
       </div>
       <aside className="panel">
         <h2>Inhibition zones</h2>
+        {setOrganism && <OrganismFields key={`${genus}|${species}|${isolate.indication}`} genus={genus} species={species} indication={isolate.indication ?? ""} needed={readings.some(undecided)} onApply={setOrganism} />}
         <div className="halo-list">
           {disks.map((d, i) => (
             <button key={d.id} className={`halo-item ${i === idx ? "sel" : ""}`} onClick={() => setSelected(d.id)}>
@@ -586,6 +636,7 @@ function HaloStep({ src, width, height, disks, antibioticIds, readings, setReadi
                 const s = qcResult(qc, { antibiotic: catalog.antibioticById.get(antibioticIds[i])!, diameter_mm: diam(readings[i]) }).status;
                 return s === "low" || s === "high" ? <span className="qc qc-low" title="Out of the QC range">QC ✗</span> : null;
               })()}
+              {undecided(readings[i]) && <span className="auto review" title="The breakpoint depends on the species">choose</span>}
               <CategoryBadge category={category(readings[i])} standard={exp.standard} compact />
             </button>
           ))}
@@ -593,21 +644,29 @@ function HaloStep({ src, width, height, disks, antibioticIds, readings, setReadi
 
         <div className="detail">
           <h3>{catalog.antibioticById.get(antibioticIds[idx])?.name} {catalog.antibioticById.get(antibioticIds[idx])?.disk_content}</h3>
-          {reading.breakpoints.length > 1 && (
+          {(reading.breakpoints.length > 1 || (reading.breakpoints.length === 1 && (status(reading.breakpoints[0]) !== "yes" || otherIndication(reading.breakpoints[0])))) && (
             <label>Breakpoint
               <select value={reading.breakpoint_id ?? ""} onChange={(e) => update({ breakpoint_id: Number(e.target.value) })}>
-                {reading.breakpoints.map((x) => <option key={x.id} value={x.id}>{x.case || (x.custom ? breakpointFamily(x, catalog.families, exp.standard) : "General")}{x.available ? ` (S ${exp.standard.susceptible_op} ${x.susceptible}, R ${exp.standard.resistant_op} ${x.resistant})` : " (not available)"}</option>)}
+                {reading.breakpoint_id === null && <option value="">{undecided(reading) ? "Choose…" : "None for this isolate"}</option>}
+                {reading.breakpoints.map((x) => <option key={x.id} value={x.id}>{x.case || (x.custom ? breakpointFamily(x, catalog.families, exp.standard) : "General")}{x.available ? ` (S ${exp.standard.susceptible_op} ${x.susceptible}, R ${exp.standard.resistant_op} ${x.resistant})` : " (not available)"}{status(x) === "no" ? " — other species" : otherIndication(x) && " — other indication"}</option>)}
               </select>
             </label>
           )}
           <p className="limits">
             {b?.available && b.susceptible !== null
               ? <>Susceptible <b>{exp.standard.susceptible_op} {b.susceptible} mm</b> · Resistant <b>{exp.standard.resistant_op} {b.resistant} mm</b>{b.case && <span className="muted"> · {b.case}</span>}
+                <RestrictionTags breakpoint={b} />
                 {b.custom && <span className="tag tag-warn" title={`Breakpoints defined in your lab (${breakpointFamily(b, catalog.families, exp.standard)}), applied with the S/R rules of ${exp.standard.name} ${exp.standard.version}`}>custom breakpoints</span>}</>
               : catalog.antibioticById.get(antibioticIds[idx])?.custom
                 ? <span className="muted">No breakpoint of your lab for this organism (custom antibiotic).</span>
+                : noneFits ? <span className="note small" style={{ display: "block" }}>{undecided(reading)
+                  ? <>The breakpoint of this antibiotic depends on the species. {isolate.genus && isolate.species ? <>The standard does not say which one is for <i>{organismName}</i>: choose it.</>
+                    : <>Choose it here, or {setOrganism ? "enter the genus and species above" : "enter them in the antibiogram, on the experiment page"}.</>}</>
+                  : <>{exp.standard.name} {exp.standard.version} has no zone-diameter breakpoint of this antibiotic for <i>{organismName}</i>{isolate.indication && <> in this indication ({indicationLabel(isolate.indication)})</>}, only for other {isolate.indication ? "species or indications" : "species"}.</>}</span>
                 : <span className="muted">No zone-diameter breakpoint in {exp.standard.name} {exp.standard.version} for this organism.</span>}
           </p>
+          {b && status(b) === "no" && <p className="note small">This breakpoint is not for <i>{organismName}</i>: do not report this category.</p>}
+          {b && status(b) !== "no" && otherIndication(b) && <p className="note small">This breakpoint is not for the indication given ({indicationLabel(isolate.indication)}).</p>}
           {b?.comments && <details><summary>Breakpoint notes</summary><p className="small">{b.comments}</p></details>}
           {qc && (
             <p className="limits">QC range ({qc.id}):{" "}
@@ -615,16 +674,17 @@ function HaloStep({ src, width, height, disks, antibioticIds, readings, setReadi
             </p>
           )}
 
-          <label>Inhibition zone diameter (mm)
+          <div className="field" role="group" aria-label="Inhibition zone diameter (mm)">
+            <span>Inhibition zone diameter (mm)</span>
             <div className="slider-row">
               <button type="button" className="step-btn" aria-label="0.5 mm smaller" onClick={() => setDiameter(diam(reading) - 0.5)}>−</button>
-              <input type="range" min={Math.min(diskMm, diam(reading))} max={maxMm} step={0.1} value={diam(reading)}
+              <input type="range" aria-label="Diameter in mm (slider)" min={Math.min(diskMm, diam(reading))} max={maxMm} step={0.1} value={diam(reading)}
                 onChange={(e) => update({ halo_r: (Number(e.target.value) * pxPerMm) / 2 })} />
               <button type="button" className="step-btn" aria-label="0.5 mm larger" onClick={() => setDiameter(diam(reading) + 0.5)}>+</button>
-              <input type="number" min={diskMm} max={150} step={0.1} value={diam(reading)}
+              <input type="number" aria-label="Diameter in mm" min={diskMm} max={150} step={0.1} value={diam(reading)}
                 onChange={(e) => setDiameter(Number(e.target.value))} />
             </div>
-          </label>
+          </div>
           <label>Category
             <select value={reading.categoryOverride ?? ""} onChange={(e) => update({ categoryOverride: e.target.value || null })}>
               <option value="">Automatic: {categoryLabel(categorise(diam(reading), b, exp.standard), exp.standard)}</option>

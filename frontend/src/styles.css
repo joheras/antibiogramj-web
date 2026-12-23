@@ -94,8 +94,8 @@ input, select, textarea {
 }
 input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); border-color: var(--accent); }
 textarea { min-height: 64px; resize: vertical; }
-label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--muted); }
-label > input, label > select, label > textarea { color: var(--text); }
+label, .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--muted); }
+.field input, label > input, label > select, label > textarea { color: var(--text); }
 label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); margin: 8px 0; }
 label.check input { width: auto; }
 .row { display: flex; gap: 12px; }

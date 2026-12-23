@@ -70,7 +70,11 @@ def test_categorisation_rules():
     assert categorise(19, bp, eucast) == "Susceptible"
     assert categorise(16, bp, eucast) == "Intermediate"
     assert categorise(16, bp, clsi) == "Resistant"
-    assert categorise(15.9, bp, eucast) == "Resistant"
+    assert categorise(15.4, bp, eucast) == "Resistant"
+    # zones are interpreted to the nearest millimetre
+    assert categorise(15.5, bp, eucast) == "Intermediate"
+    assert categorise(18.5, bp, eucast) == "Susceptible"
+    assert categorise(15.9, bp, eucast, whole_mm=False) == "Resistant"
     assert categorise(20, None, eucast) == "Not available"
 
 
@@ -119,7 +123,11 @@ def test_full_analysis_flow(alice, bob):
     # and is marked for review, with the right code among the OCR suggestions.
     assert [x["code_read"] if x["source"] == "ocr" else None for x in results] == PLATE_1_OCR
     for x in results:
-        assert x["review"] == (x["source"] != "ocr")
+        # CTX 30 and CAZ 30 are read well, but EUCAST only has breakpoints for CTX 5 and CAZ 10: to be checked.
+        other = {"CTX 30": "5", "CAZ 30": "10"}.get(x["code_read"]) if x["source"] == "ocr" else None
+        if x["source"] == "ocr":
+            assert x["suggestions"][0]["other_content"] == other
+        assert x["review"] == (x["source"] != "ocr" or other is not None)
         assert x["source"] == "ocr" or antibiotics[x["antibiotic_id"]]["name"] == "Chloramphenicol"
         assert 1 <= len(x["suggestions"]) <= 3 and x["suggestions"][0]["confidence"] == x["confidence"]
         if x["source"] == "ocr":
@@ -204,6 +212,9 @@ def test_full_analysis_flow(alice, bob):
     assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "qc_strain": "ATCC 99999"}).status_code == 422
     assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "qc_strain": "ATCC 25922"}).status_code == 204
     assert alice.get(f"/api/experiments/{exp['id']}").json()["antibiograms"][0]["qc_strain"] == "ATCC 25922"
+    assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "indication": "flu"}).status_code == 422
+    assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "qc_strain": "ATCC 25922", "indication": "uti"}).status_code == 204
+    assert alice.get(f"/api/experiments/{exp['id']}").json()["antibiograms"][0]["indication"] == "uti"
     wb = load_workbook(BytesIO(alice.get(f"/api/experiments/{exp['id']}/export.xlsx").content))
     rows = {r[7]: r for r in wb["Summary"].iter_rows(min_row=7, values_only=True)}
     assert wb["Summary"]["B4"].value.startswith("EUCAST QC Tables v 16.0")
@@ -359,7 +370,7 @@ def test_add_missing_columns():
         conn.execute(text("INSERT INTO antibiograms (id, genus) VALUES (1, 'Escherichia')"))
     add_missing_columns(engine)
     add_missing_columns(engine)  # idempotent (and tables that do not exist are skipped)
-    assert {"supplementary_tests", "qc_strain"} <= {c["name"] for c in inspect(engine).get_columns("antibiograms")}
+    assert {"supplementary_tests", "qc_strain", "indication"} <= {c["name"] for c in inspect(engine).get_columns("antibiograms")}
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE standards (id INTEGER PRIMARY KEY)"))
         conn.execute(text("CREATE TABLE measurements (id INTEGER PRIMARY KEY, category VARCHAR(45))"))
@@ -470,3 +481,22 @@ def test_phenotype_disks(alice):
     for bad in [{"carbapenemase_synergy_mm": "1"}, {"esbl_ddst": "maybe"}, {"ampc_confirmation": "indeterminate"}]:
         with pytest.raises(ValidationError):
             AntibiogramUpdate(supplementary_tests=bad)
+
+
+def test_changed_case_and_set_by_hand():
+    from app.models import Breakpoint, Standard
+    from app.standards import changed_case, set_by_hand
+
+    def bp(case, available=True):
+        return Breakpoint(case=case, available=available, susceptible=22, resistant=22)
+
+    assert changed_case(bp("Coagulase-negative staphylococci"), bp("S. aureus")) == "Coagulase-negative staphylococci"
+    assert changed_case(bp("S. aureus"), bp(" S.  aureus")) is None
+    assert changed_case(bp(""), bp("S. aureus")) == "General"
+    assert changed_case(bp("iv"), bp("")) is None
+    assert changed_case(None, bp("S. aureus")) is None and changed_case(bp("x"), bp("y", available=False)) is None
+    # Results stored when the tenths were compared are not taken for manual categories.
+    eucast = Standard(name="EUCAST", susceptible_op=">=", resistant_op="<")
+    assert not set_by_hand("Resistant", 21.6, bp(""), eucast)
+    assert not set_by_hand("Susceptible", 21.6, bp(""), eucast)
+    assert set_by_hand("Resistant", 30, bp(""), eucast)

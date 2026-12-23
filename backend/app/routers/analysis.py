@@ -28,6 +28,7 @@ from ..identify import identify_disks
 from ..models import Antibiotic, Family, Standard, Upload, User
 from ..schemas import (BreakpointOut, CircleIO, DisksOut, HaloResult, HalosIn, HalosOut, IdentifyIn,
                        IdentifyOut, ProcessIn, ProcessOut, RotateIn, UploadOut)
+from ..species import pick_breakpoint
 from ..standards import breakpoint_candidates, categorise
 from .custom import visible_antibiotics
 
@@ -147,7 +148,8 @@ def halos(upload_id: str, body: HalosIn, db: Session = Depends(get_db), user: Us
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "One antibiotic is required for every disk")
     image = _working(get_upload(db, user, upload_id))
     standard = db.get(Standard, body.standard_id)
-    if standard is None or db.get(Family, body.family_id) is None:
+    family = db.get(Family, body.family_id)
+    if standard is None or family is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown standard or bacteria family")
     # The same antibiotic may be on several disks.
     antibiotics = {a.id: a for a in db.scalars(select(Antibiotic).where(
@@ -162,7 +164,8 @@ def halos(upload_id: str, body: HalosIn, db: Session = Depends(get_db), user: Us
     for disk, antibiotic_id in zip(body.disks, body.antibiotic_ids):
         halo = cvp.detect_halo(brightness, cvp.Circle(disk.cx, disk.cy, disk.r), global_mean)
         candidates = breakpoint_candidates(db, standard.id, body.family_id, antibiotics[antibiotic_id])
-        chosen = candidates[0] if candidates else None
+        chosen = pick_breakpoint(candidates, antibiotics[antibiotic_id].name, family.name, body.genus, body.species,
+                                 body.indication)
         diameter = diameter_mm(halo.r, scale)
         results.append(HaloResult(halo_r=round(halo.r, 2), diameter_mm=diameter,
                                   breakpoints=[BreakpointOut.model_validate(b) for b in candidates],

@@ -182,7 +182,8 @@ export default function HelpPage() {
             <h3><span className="step-num">1</span>Organism &amp; image</h3>
             <p>Choose whether the plate belongs to an antibiogram already in the experiment (another plate of the same
               isolate) or to a new one. For a new antibiogram choose the <b>bacteria family / group</b> as named in the
-              standard (it selects the breakpoints) and, preferably, the genus and species (the expert system uses them).
+              standard (it selects the breakpoints) and enter the genus and species: some
+              breakpoints are only for some species, and the expert system uses them too.
               Strain, sample and comments are optional. Then choose or drop the image.</p>
             <Figure src={step1} caption="Step 1 with the example plate: Enterobacteriaceae, Escherichia coli." />
 
@@ -215,6 +216,8 @@ export default function HelpPage() {
             <p>The code printed on each disk (e.g. <i>FOX 30</i>, <i>AK 30</i>) is read with text recognition (OCR) and
               matched against the antibiotics of the catalogue, including the codes used by other manufacturers (e.g. BD
               <i>AN</i> for amikacin). Disks read with high confidence are marked <span className="auto">auto</span>. When
+              the code is of a disk content without breakpoints in the standard (e.g. <i>CTX 30</i> with EUCAST, which uses
+              5 µg), the disk is marked <span className="auto review">check</span>, because its zones are not comparable. When
               the code cannot be read with confidence, the antibiotic suggested by the stored disk images is marked
               <span className="auto review">check</span> and the most likely readings are shown as <b>Read as</b> buttons:
               click one to choose it. Correct any wrong or empty entry with the antibiotic field: click it (the full list,
@@ -238,7 +241,11 @@ export default function HelpPage() {
               If the yellow circle does not follow the edge of the zone, drag its handle or use the slider / number field.
               A zone equal to the disk (6 mm) means there is no inhibition.</p>
             <ul>
-              <li><b>Breakpoint</b>: when the standard has several (e.g. meningitis / other indications, iv / oral), choose the right one.</li>
+              <li><b>Breakpoint</b>: when the standard has several (e.g. meningitis / other indications, iv / oral), choose the right one.
+                The one for the species is preselected; <b>choose</b> in the list means that it depends on a species that was not given.
+                Give the <b>indication</b> (e.g. uncomplicated UTI) to use its breakpoint.</li>
+              <li><b>In brackets</b>, <b>screening test</b> or <b>… only</b> beside a result: its category cannot be reported as an ordinary
+                S, I or R. Hover over the mark for the reason and read the breakpoint notes.</li>
               <li><b>Category</b>: automatic from the diameter, or set manually.</li>
               <li><b>Microcolonies</b> and <b>Interpretation</b>: free notes stored with the measurement.</li>
               <li><b>Mark as checked</b> once you have verified the zone; it jumps to the next unchecked antibiotic.</li>

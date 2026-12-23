@@ -1,7 +1,8 @@
 """Which antibiotic is each disk? OCR of the printed code, templates as fallback (docs/disk-reading.md).
 
 For every disk:
-1. OCR reading with confidence >= ``settings.ocr_auto_accept``: accepted.
+1. OCR reading with confidence >= ``settings.ocr_auto_accept``: accepted (marked for review when the catalogue
+   only has the antibiotic with another disk content, e.g. CTX 30 read and CTX 5 in EUCAST).
 2. Otherwise the templates (shared + learned from the user's corrections), if
    they recognise the disk; the result is marked for review.
 3. Otherwise nothing is chosen. In every case the OCR's best candidates are
@@ -67,6 +68,7 @@ def identify_disks(db: Session, user_id: int, crops: list[np.ndarray], family_id
             Breakpoint.standard_id == standard_id, Breakpoint.family_id == family_id)))
     resolve = Resolver(antibiotics, with_breakpoints)
     templates = templates_for(db, user_id)
+    contents = {a.id: a.disk_content for a in antibiotics}
     reader = get_reader(settings.seed_dir / "models" / "ppocr_rec.onnx") if settings.ocr_enabled else None
     lex = lexicon(antibiotics) if reader else ()
 
@@ -81,13 +83,17 @@ def identify_disks(db: Session, user_id: int, crops: list[np.ndarray], family_id
         for c in reading.candidates:
             aid = resolve(c.entry)
             if aid is not None and all(s.antibiotic_id != aid for s in suggestions):
-                suggestions.append(Suggestion(antibiotic_id=aid, code=c.entry.code, confidence=c.confidence))
+                content = contents[aid]
+                suggestions.append(Suggestion(antibiotic_id=aid, code=c.entry.code, confidence=c.confidence,
+                                              other_content=content if printed_content(content) != c.entry.content else None))
         best = reading.best
         out = Identification(antibiotic_id=None, score=score, review=True, suggestions=suggestions,
                              code_read=best.entry.code if best else None, text_read=reading.free_text or None,
                              confidence=best.confidence if best else None)
         if best and suggestions and best.confidence >= settings.ocr_auto_accept:
-            out.antibiotic_id, out.source, out.review = suggestions[0].antibiotic_id, "ocr", False
+            # Read well, but its breakpoints are for another disk content: the user must check it.
+            out.antibiotic_id, out.source = suggestions[0].antibiotic_id, "ocr"
+            out.review = suggestions[0].other_content is not None
         elif template_id is not None:
             out.antibiotic_id, out.source = template_id, "template"
         return out

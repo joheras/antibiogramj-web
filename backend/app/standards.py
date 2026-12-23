@@ -6,6 +6,7 @@ Ported from workspace/xml/ReadXMLFile.java and AntibioticReading.setHalosize.
 from __future__ import annotations
 
 import json
+import math
 import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
@@ -171,8 +172,19 @@ def load_supplementary_disks(db: Session, path: Path) -> list[Antibiotic]:
     return added
 
 
-def categorise(diameter: float, breakpoint: Breakpoint | None, standard: Standard) -> str:
-    """S/I/R category of an inhibition-zone diameter in mm."""
+def round_mm(diameter: float) -> int:
+    """Whole millimetre used to interpret a zone (half up, like roundMm in frontend/src/interpretation.ts)."""
+    return math.floor(diameter + 0.5)
+
+
+def categorise(diameter: float, breakpoint: Breakpoint | None, standard: Standard, whole_mm: bool = True) -> str:
+    """S/I/R category of an inhibition-zone diameter in mm.
+
+    Zones are read to the nearest millimetre (EUCAST disk diffusion reading guide), so the diameter is rounded
+    before comparing it. ``whole_mm=False``: as in the versions that compared the tenths (see set_by_hand).
+    """
+    if whole_mm:
+        diameter = round_mm(diameter)
     if breakpoint is None or not breakpoint.available or breakpoint.susceptible is None \
             or breakpoint.resistant is None:
         return NOT_AVAILABLE
@@ -182,6 +194,12 @@ def categorise(diameter: float, breakpoint: Breakpoint | None, standard: Standar
     if (standard.resistant_op == "<" and diameter < r) or (standard.resistant_op == "<=" and diameter <= r):
         return RESISTANT
     return INTERMEDIATE
+
+
+def set_by_hand(category: str, diameter: float, breakpoint: Breakpoint | None, standard: Standard) -> bool:
+    """Was a stored category chosen by the user? Not if it is the automatic one, now or before the rounding."""
+    return category not in (categorise(diameter, breakpoint, standard),
+                            categorise(diameter, breakpoint, standard, whole_mm=False))
 
 
 # Names the standards adopted later for the same groups (EUCAST and CLSI since 2019); families keep the
@@ -209,6 +227,11 @@ def breakpoint_candidates(db: Session, standard_id: int, family_id: int, antibio
     return sorted(rows, key=lambda b: (b.family_id is None, b.id))
 
 
-def pick_breakpoint(candidates: list[Breakpoint], case: str | None) -> Breakpoint | None:
-    """The breakpoint of the same case (e.g. "Uncomplicated UTI") as before, otherwise the first one."""
-    return next((b for b in candidates if case and b.case == case), candidates[0] if candidates else None)
+def changed_case(previous: Breakpoint | None, chosen: Breakpoint | None) -> str | None:
+    """The case of the previous breakpoint when a reinterpretation had to use one of another case, which must be
+    checked (e.g. other species); None when they are equivalent (same as changedCase in interpretation.ts)."""
+    if previous is None or chosen is None or not previous.available or not chosen.available:
+        return None
+    before, now = " ".join(previous.case.split()), " ".join(chosen.case.split())
+    # A breakpoint without a case is for the whole group: it covers the previous case.
+    return None if not now or before == now else before or "General"

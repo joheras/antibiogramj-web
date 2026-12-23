@@ -11,7 +11,7 @@ import {
 } from "../src/browser/drive.ts";
 import { announceShare, invitationsFor, MAX_INVITES, readInvites } from "../src/browser/invites.ts";
 import {
-  backupHash, experimentHash, summary, syncExperiments, type LocalExperiment, type LocalStore, type SyncOptions, type SyncState,
+  backupHash, experimentHash, summary, syncExperiments, LocalChangedError, type LocalExperiment, type LocalStore, type SyncOptions, type SyncState,
 } from "../src/browser/sync.ts";
 
 // ------------------------------------------------------------------ fake Drive
@@ -381,6 +381,8 @@ interface Backup { format: string; version: number; experiments: Rec[]; antibiog
 /** One browser's experiments, kept as backups of one experiment with local ids (like IndexedDB). */
 class FakeStore implements LocalStore {
   exps = new Map<number, Backup>();
+  /** Uids deleted by the user (``remove`` without a hash; the sync always gives the hash it expects). */
+  deleted = new Set<string>();
   seq = 100;
   constructor(seqStart: number) { this.seq = seqStart; }
 
@@ -436,11 +438,18 @@ class FakeStore implements LocalStore {
     assert.ok(!this.byUid(b.experiments[0].uid as string), "sync never adds a second experiment with the same uid");
     return this.hashOf(this.put(b));
   }
-  async replace(id: number, file: Blob) {
-    assert.ok(this.exps.has(id));
+  private async check(id: number, expected: string) {
+    if (!this.exps.has(id) || await this.hashOf(id) !== expected) throw new LocalChangedError();
+  }
+  async replace(id: number, file: Blob, expected: string) {
+    await this.check(id, expected);
     return this.hashOf(this.put(JSON.parse(await file.text()), id));
   }
-  async remove(id: number) { this.exps.delete(id); }
+  async remove(id: number, expected?: string) {
+    if (expected === undefined) this.deleted.add(this.exps.get(id)!.experiments[0].uid as string);
+    else await this.check(id, expected);
+    this.exps.delete(id);
+  }
   async detach(id: number, name: string) {
     const e = this.exps.get(id)!.experiments[0];
     e.uid = `${e.uid}-copy${++this.seq}`;
@@ -457,7 +466,7 @@ function computer(drive: FakeDrive, token: string, seq: number, device: string) 
   let folder = "";
   const sync = async (o: Partial<SyncOptions> = {}) => {
     folder ||= await client.folder("Sync", await client.folder("AntibiogramJ", "root"));
-    return syncExperiments(client, folder, store, state, { device, all: true, ignored, now: new Date("2026-11-30T12:00:00Z"), ...o });
+    return syncExperiments(client, folder, store, state, { device, all: true, ignored, deleted: store.deleted, now: new Date("2026-11-30T12:00:00Z"), ...o });
   };
   return { client, store, state, ignored, sync };
 }
@@ -574,6 +583,60 @@ await test("sync: a computer that already has the same experiments links them wi
   // A file removed from Drive by hand is created again (nothing is lost).
   syncFiles(drive)[0].trashed = true;
   assert.deepEqual(kinds(await B.sync()), ["uploaded"]);
+});
+
+await test("sync: a browser that lost its database gets the experiments back instead of deleting them everywhere", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  for (let i = 0; i < 5; i++) A.store.addPlate(A.store.create(`Run ${i}`, `u-l${i}`), `10:0${i}`);
+  await A.sync();
+  await B.sync();
+  A.store.exps.clear(); // not deleted by the user; the sync state is kept
+  assert.deepEqual(kinds(await A.sync()), Array(5).fill("downloaded"));
+  assert.deepEqual(kinds(await B.sync()), []);
+  assert.equal(A.store.exps.size, 5);
+  assert.equal(B.store.exps.size, 5);
+});
+
+await test("sync: a plate saved while the remote version is downloaded is kept", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  const id = A.store.create("Run", "u-w");
+  await A.sync();
+  await B.sync();
+  B.store.addPlate(B.store.byUid("u-w")!, "11:00");
+  await B.sync();
+  const download = A.client.download.bind(A.client);
+  let once = true;
+  A.client.download = async (fileId: string) => {
+    if (once) { once = false; A.store.addPlate(id, "12:00"); }
+    return download(fileId);
+  };
+  const r = await A.sync();
+  assert.deepEqual(kinds(r), []);
+  assert.match(r.errors[0].message, /changed here at the same time/);
+  assert.equal(A.store.plates("u-w"), 1, "the new plate is still here");
+  assert.deepEqual(kinds(await A.sync()), ["conflict", "uploaded"], "then both versions are kept");
+});
+
+await test("sync: a plate saved while a deletion made elsewhere arrives is kept", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  const id = A.store.create("Run", "u-x");
+  await A.sync();
+  await B.sync();
+  await B.store.remove(B.store.byUid("u-x")!);
+  await B.sync();
+  const list = A.store.list.bind(A.store);
+  let once = true;
+  A.store.list = async () => {
+    const l = await list();
+    if (once) { once = false; A.store.addPlate(id, "12:00"); }
+    return l;
+  };
+  assert.deepEqual(kinds(await A.sync()), []);
+  assert.equal(A.store.plates("u-x"), 1);
+  assert.deepEqual(kinds(await A.sync()), ["restored"]);
 });
 
 await test("sync: with 'sync all' off only the linked experiments are synced", async () => {

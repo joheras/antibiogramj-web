@@ -1,0 +1,463 @@
+{
+ "_comment": "Species covered by the cases of the breakpoint tables (seed/standards): \"genus\" or \"genus species\", lower case. include: only these (all the family if absent); exclude: not these; unsure: the table does not say, the user must choose. Used by backend/app/species.py and frontend/src/breakpointSpecies.ts (same file in both).",
+ "cases": {
+  "C. coli": {
+   "include": [
+    "campylobacter coli"
+   ]
+  },
+  "C. jejuni": {
+   "include": [
+    "campylobacter jejuni"
+   ]
+  },
+  "C. diphtheriae": {
+   "include": [
+    "corynebacterium diphtheriae"
+   ]
+  },
+  "(infections originating from the urinary tract), E. coli": {
+   "include": [
+    "escherichia coli"
+   ]
+  },
+  "(infections originating from the urinary tract), E. coli and Klebsiella spp. (except K. aerogenes)": {
+   "include": [
+    "escherichia coli",
+    "klebsiella"
+   ],
+   "exclude": [
+    "klebsiella aerogenes"
+   ]
+  },
+  "(infections originating from the urinary tract), E. coli, Klebsiella spp. (except K. aerogenes) and P. mirabilis": {
+   "include": [
+    "escherichia coli",
+    "klebsiella",
+    "proteus mirabilis"
+   ],
+   "exclude": [
+    "klebsiella aerogenes"
+   ]
+  },
+  "(screen), Salmonella spp.": {
+   "include": [
+    "salmonella"
+   ]
+  },
+  "(uncomplicated UTI only) E. coli, Klebsiella spp. and P. mirabilis": {
+   "include": [
+    "escherichia coli",
+    "klebsiella",
+    "proteus mirabilis"
+   ]
+  },
+  "(uncomplicated UTI only), E. coli": {
+   "include": [
+    "escherichia coli"
+   ]
+  },
+  "(uncomplicated UTI only), E. coli and Klebsiella spp. (except K. aerogenes)": {
+   "include": [
+    "escherichia coli",
+    "klebsiella"
+   ],
+   "exclude": [
+    "klebsiella aerogenes"
+   ]
+  },
+  "(uncomplicated UTI only), E. coli, Klebsiella spp. (except K. aerogenes), Raoultella spp. and P. mirabilis": {
+   "include": [
+    "escherichia coli",
+    "klebsiella",
+    "raoultella",
+    "proteus mirabilis"
+   ],
+   "exclude": [
+    "klebsiella aerogenes"
+   ]
+  },
+  "E. coli": {
+   "include": [
+    "escherichia coli"
+   ]
+  },
+  "E. coli and C. koseri": {
+   "include": [
+    "escherichia coli",
+    "citrobacter koseri"
+   ]
+  },
+  "E. coli, Klebsiella spp. (except K. aerogenes), Raoultella spp. and P. mirabilis": {
+   "include": [
+    "escherichia coli",
+    "klebsiella",
+    "raoultella",
+    "proteus mirabilis"
+   ],
+   "exclude": [
+    "klebsiella aerogenes"
+   ]
+  },
+  "E. coli, Klebsiella spp. and P. mirabilis": {
+   "include": [
+    "escherichia coli",
+    "klebsiella",
+    "proteus mirabilis"
+   ]
+  },
+  "Enterobacterales except Morganella morganii, Proteus spp. and Serratia spp.": {
+   "exclude": [
+    "morganella morganii",
+    "proteus",
+    "serratia"
+   ]
+  },
+  "Enterobacterales except Morganellaceae": {
+   "exclude": [
+    "morganella",
+    "proteus",
+    "providencia"
+   ]
+  },
+  "Enterobacterales except Serratia spp.": {
+   "exclude": [
+    "serratia"
+   ]
+  },
+  "Morganellaceae": {
+   "include": [
+    "morganella",
+    "proteus",
+    "providencia"
+   ]
+  },
+  "Serratia spp.": {
+   "include": [
+    "serratia"
+   ]
+  },
+  "oral (pivmecillinam) (uncomplicated UTI only), E. coli, Citrobacter spp., Klebsiella spp., Raoultella spp., Enterobacter spp. and P. mirabilis": {
+   "include": [
+    "escherichia coli",
+    "citrobacter",
+    "klebsiella",
+    "raoultella",
+    "enterobacter",
+    "proteus mirabilis"
+   ]
+  },
+  "(uncomplicated UTI only), E. faecalis": {
+   "include": [
+    "enterococcus faecalis"
+   ]
+  },
+  "E. faecalis": {
+   "include": [
+    "enterococcus faecalis"
+   ]
+  },
+  "E. faecalis and E. faecium": {
+   "include": [
+    "enterococcus faecalis",
+    "enterococcus faecium"
+   ]
+  },
+  "E. faecium": {
+   "include": [
+    "enterococcus faecium"
+   ]
+  },
+  "other enterococci": {
+   "include": [
+    "enterococcus"
+   ],
+   "exclude": [
+    "enterococcus faecalis",
+    "enterococcus faecium",
+    "enterococcus casseliflavus",
+    "enterococcus gallinarum"
+   ]
+  },
+  "Bacteroides spp.": {
+   "include": [
+    "bacteroides"
+   ],
+   "unsure": [
+    "parabacteroides",
+    "phocaeicola"
+   ]
+  },
+  "Fusobacterium necrophorum and Fusobacterium nucleatum": {
+   "include": [
+    "fusobacterium necrophorum",
+    "fusobacterium nucleatum"
+   ]
+  },
+  "Fusobacterium necrophorum and Fusobacterium nucleatum; F. necrophorum": {
+   "include": [
+    "fusobacterium necrophorum"
+   ]
+  },
+  "Prevotella spp.": {
+   "include": [
+    "prevotella"
+   ]
+  },
+  "Clostridium innocuum": {
+   "include": [
+    "clostridium innocuum"
+   ]
+  },
+  "Clostridium perfringens": {
+   "include": [
+    "clostridium perfringens"
+   ]
+  },
+  "Clostridium septicum": {
+   "include": [
+    "clostridium septicum"
+   ]
+  },
+  "Clostridium tertium": {
+   "include": [
+    "clostridium tertium"
+   ]
+  },
+  "Clostridium ramosum": {
+   "include": [
+    "clostridium ramosum",
+    "thomasclavelia ramosa",
+    "erysipelatoclostridium ramosum"
+   ]
+  },
+  "Cutibacterium acnes": {
+   "include": [
+    "cutibacterium acnes",
+    "propionibacterium acnes"
+   ]
+  },
+  "Cutibacterium avidum": {
+   "include": [
+    "cutibacterium avidum",
+    "propionibacterium avidum"
+   ]
+  },
+  "Finegoldia spp.": {
+   "include": [
+    "finegoldia"
+   ]
+  },
+  "Parvimonas micra": {
+   "include": [
+    "parvimonas micra"
+   ]
+  },
+  "Peptoniphilus spp.": {
+   "include": [
+    "peptoniphilus"
+   ]
+  },
+  "Peptostreptococcus anaerobius": {
+   "include": [
+    "peptostreptococcus anaerobius"
+   ]
+  },
+  "(indications other than meningitis), P. aeruginosa": {
+   "include": [
+    "pseudomonas aeruginosa"
+   ]
+  },
+  "(meningitis), P. aeruginosa": {
+   "include": [
+    "pseudomonas aeruginosa"
+   ]
+  },
+  "(indications other than meningitis), Pseudomonas other than P. aeruginosa": {
+   "include": [
+    "pseudomonas"
+   ],
+   "exclude": [
+    "pseudomonas aeruginosa"
+   ]
+  },
+  "P. aeruginosa": {
+   "include": [
+    "pseudomonas aeruginosa"
+   ]
+  },
+  "(indications other than pneumonia), S. aureus": {
+   "include": [
+    "staphylococcus aureus"
+   ],
+   "unsure": [
+    "staphylococcus argenteus",
+    "staphylococcus schweitzeri"
+   ]
+  },
+  "(pneumonia), S. aureus": {
+   "include": [
+    "staphylococcus aureus"
+   ],
+   "unsure": [
+    "staphylococcus argenteus",
+    "staphylococcus schweitzeri"
+   ]
+  },
+  "S. aureus": {
+   "include": [
+    "staphylococcus aureus"
+   ],
+   "unsure": [
+    "staphylococcus argenteus",
+    "staphylococcus schweitzeri"
+   ]
+  },
+  "(screen only), S. aureus and coagulase-negative staphylococci except S. epidermidis and S. lugdunensis": {
+   "include": [
+    "staphylococcus"
+   ],
+   "exclude": [
+    "staphylococcus epidermidis",
+    "staphylococcus lugdunensis",
+    "staphylococcus pseudintermedius",
+    "staphylococcus intermedius",
+    "staphylococcus schleiferi",
+    "staphylococcus coagulans"
+   ],
+   "unsure": [
+    "staphylococcus hyicus",
+    "staphylococcus delphini"
+   ]
+  },
+  "(screen only), S. epidermidis and S. lugdunensis": {
+   "include": [
+    "staphylococcus epidermidis",
+    "staphylococcus lugdunensis"
+   ]
+  },
+  "(screen only), S. pseudintermedius, S. intermedius, S. schleiferi and S. coagulans": {
+   "include": [
+    "staphylococcus pseudintermedius",
+    "staphylococcus intermedius",
+    "staphylococcus schleiferi",
+    "staphylococcus coagulans"
+   ]
+  },
+  "(screen), Coagulase-negative staphylococci other than S. lugdunensis and S. saprophyticus": {
+   "include": [
+    "staphylococcus"
+   ],
+   "exclude": [
+    "staphylococcus aureus",
+    "staphylococcus lugdunensis",
+    "staphylococcus saprophyticus",
+    "staphylococcus pseudintermedius"
+   ],
+   "unsure": [
+    "staphylococcus argenteus",
+    "staphylococcus schweitzeri",
+    "staphylococcus intermedius",
+    "staphylococcus schleiferi",
+    "staphylococcus coagulans",
+    "staphylococcus hyicus",
+    "staphylococcus delphini"
+   ]
+  },
+  "(screen), S. aureus, S. lugdunensis and S. saprophyticus": {
+   "include": [
+    "staphylococcus aureus",
+    "staphylococcus lugdunensis",
+    "staphylococcus saprophyticus"
+   ],
+   "unsure": [
+    "staphylococcus argenteus",
+    "staphylococcus schweitzeri"
+   ]
+  },
+  "(screen), S. pseudintermedius": {
+   "include": [
+    "staphylococcus pseudintermedius"
+   ]
+  },
+  "(uncomplicated UTI only), S. saprophyticus": {
+   "include": [
+    "staphylococcus saprophyticus"
+   ]
+  },
+  "Coagulase-negative staphylococci": {
+   "include": [
+    "staphylococcus"
+   ],
+   "exclude": [
+    "staphylococcus aureus"
+   ],
+   "unsure": [
+    "staphylococcus argenteus",
+    "staphylococcus schweitzeri",
+    "staphylococcus pseudintermedius",
+    "staphylococcus intermedius",
+    "staphylococcus schleiferi",
+    "staphylococcus coagulans",
+    "staphylococcus hyicus",
+    "staphylococcus delphini"
+   ]
+  },
+  "S. lugdunensis": {
+   "include": [
+    "staphylococcus lugdunensis"
+   ]
+  },
+  "S. saprophyticus": {
+   "include": [
+    "staphylococcus saprophyticus"
+   ]
+  },
+  "(uncomplicated UTI only), S. agalactiae (group B streptococci)": {
+   "include": [
+    "streptococcus agalactiae",
+    "streptococcus group b"
+   ]
+  },
+  "S. agalactiae (group B streptococci)": {
+   "include": [
+    "streptococcus agalactiae",
+    "streptococcus group b"
+   ]
+  },
+  "Streptococcus groups A, C and G": {
+   "include": [
+    "streptococcus"
+   ],
+   "exclude": [
+    "streptococcus agalactiae",
+    "streptococcus group b"
+   ]
+  },
+  "S. anginosus group": {
+   "include": [
+    "streptococcus anginosus",
+    "streptococcus constellatus",
+    "streptococcus intermedius"
+   ]
+  }
+ },
+ "antibiotics": [
+  {
+   "antibiotic": "Ciprofloxacin",
+   "family": "Enterobacteriaceae",
+   "exclude": [
+    "salmonella"
+   ],
+   "why": "EUCAST: no zone breakpoint for Salmonella (pefloxacin screen or MIC)"
+  },
+  {
+   "antibiotic": "Cefotaxime",
+   "family": "Vibrio spp.",
+   "exclude": [
+    "vibrio fluvialis"
+   ],
+   "why": "EUCAST: IE for V. fluvialis"
+  }
+ ]
+}

@@ -9,6 +9,7 @@ import { CATEGORY_NAME, EXPERT_SYSTEM_SOURCES, FREE_TEXT_TESTS, SUPPLEMENTARY_TE
 import { analyse, PHENOTYPE_SOURCES, STAGE_LABEL, STATUS_LABEL as PHENOTYPE_STATUS, type PhenotypeStatus } from "./phenotypes";
 import { antibioticClass } from "./results";
 import { QC_SOURCE, qcResult, qcStrain, rangeLabel, STATUS_LABEL, type QcStrain } from "./qc";
+import { indicationLabel, restrictions } from "./indication.ts";
 import { workbook, type Cell, type Sheet } from "./xlsx";
 
 /** QC strain, range, target and result of a measurement ("" when the antibiogram is not a QC strain). */
@@ -18,6 +19,9 @@ function qcCells(strain: QcStrain | undefined, m: Measurement): Cell[] {
   const result: Cell = status === "in" ? { v: STATUS_LABEL[status], s: "S" } : status === "no-range" ? STATUS_LABEL[status] : { v: STATUS_LABEL[status], s: "R" };
   return [strain.id, range ? rangeLabel(range) : "", range?.target ?? range?.expected_category ?? "", result];
 }
+
+/** Restrictions of the breakpoint, e.g. "in brackets; urinary tract origin only". */
+const limits = (m: Measurement) => (m.breakpoint?.available ? restrictions(m.breakpoint).map((r) => r.label).join("; ") : "");
 
 /** "Fosfomycin 200 [custom breakpoints, blank disk]" */
 const diskName = (m: Measurement) => {
@@ -49,7 +53,7 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
     h("Antibiogram", "Family", "Genus", "Species", "Strain", "Sample", "Plate", "Antibiotic", "Antibiotic class", "Code", "Disk content",
       "Diameter (mm)", "Category", "Reported (expert rules)", "Microcolonies", "Interpretation", "Breakpoint case",
       "S limit (mm)", "R limit (mm)", "QC strain", "QC range (mm)", "QC target", "QC result", "Standard",
-      "Original standard", "Original category", "Blank disk"),
+      "Original standard", "Original category", "Blank disk", "Indication", "Restrictions of the breakpoint"),
   ];
   const sheets: Sheet[] = [{ name: "Summary", rows: summary }];
   const phenotypeStyle: Record<PhenotypeStatus, "S" | "I" | "R"> = { positive: "R", "screen-positive": "I", indeterminate: "I", negative: "S" };
@@ -70,20 +74,21 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
       [{ v: "Species", s: "bold" }, a.species], [{ v: "Genus", s: "bold" }, a.genus],
       [{ v: "Strain number", s: "bold" }, a.strain], [{ v: "Sample", s: "bold" }, a.sample],
       [{ v: "Comments", s: "bold" }, a.comments],
+      ...(a.indication ? [[{ v: "Indication", s: "bold" }, indicationLabel(a.indication)] as Cell[]] : []),
       ...(qc ? [[{ v: "QC strain", s: "bold" }, `${qc.name} (${QC_SOURCE})`] as Cell[]] : []),
       [], [{ v: "Antibiotics", s: "bold" }],
       h("Antibiotic name", "Antibiotic class", "Category", "Reported (expert rules)", "Microcolonies", "Interpretation", "Diameter (mm)", "Plate",
-        ...(qc ? ["QC range (mm)", "QC target", "QC result"] : []), "Standard", "Original standard", "Original category"),
+        ...(qc ? ["QC range (mm)", "QC target", "QC result"] : []), "Standard", "Original standard", "Original category", "Restrictions of the breakpoint"),
     ];
     for (const p of a.plates) {
       for (const m of p.measurements) {
         summary.push([a.id, familyLabel(a.family.name, e.standard), a.genus, a.species, a.strain, a.sample, p.id, m.antibiotic.name, antibioticClass(m.antibiotic), m.antibiotic.code,
           m.antibiotic.disk_content, m.diameter_mm, cat(m.category), reported(m), m.microcolonies ? "Yes" : "No", m.interpretation,
-          m.breakpoint?.case ?? "", m.breakpoint?.susceptible ?? null, m.breakpoint?.resistant ?? null, ...qcCells(qc, m),
-          source(m), ...original(m), m.blank_disk ? "Yes" : "No"]);
+          (m.breakpoint?.case ?? "") + (m.previous_case ? ` [CHECK: was "${m.previous_case}"]` : ""), m.breakpoint?.susceptible ?? null, m.breakpoint?.resistant ?? null, ...qcCells(qc, m),
+          source(m), ...original(m), m.blank_disk ? "Yes" : "No", indicationLabel(a.indication), limits(m)]);
         rows.push([diskName(m), antibioticClass(m.antibiotic), cat(m.category), reported(m), m.microcolonies ? "Yes" : "No",
           m.interpretation, m.diameter_mm, p.id, ...(qc ? qcCells(qc, m).slice(1) : []), source(m),
-          ...original(m)]);
+          ...original(m), limits(m)]);
       }
     }
     const tests = SUPPLEMENTARY_TESTS.filter((t) => a.supplementary_tests[t.key]);

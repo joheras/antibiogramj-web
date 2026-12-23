@@ -20,6 +20,8 @@
 // phenotypes.ts.
 
 import type { Antibiogram, Measurement, Standard } from "./api";
+import { speciesStatus } from "./breakpointSpecies.ts";
+import { indicationFit, indicationLabel } from "./indication.ts";
 
 export type Cat = "S" | "I" | "R";
 export type RuleKind = "unexpected-susceptible" | "unexpected-resistant" | "inference" | "warning" | "mechanism" | "atu";
@@ -53,6 +55,7 @@ export interface Evaluation {
 
 const URL_ER = "https://www.eucast.org/bacteria/important-additional-information/expert-rules/";
 const URL_EXP = "https://www.eucast.org/bacteria/important-additional-information/expected-phenotypes/";
+const URL_BP = "https://www.eucast.org/clinical_breakpoints";
 const ERP = "EUCAST Expected Resistant Phenotypes v1.2 (2023)";
 const ESP = "EUCAST Expected Susceptible Phenotypes v1.1 (2022)";
 
@@ -62,9 +65,10 @@ export const EXPERT_SYSTEM_SOURCES =
 
 // ------------------------------------------------------------------ organisms
 
-export interface Organism { family: string; genus: string; species: string }
+/** ``family`` in lower case, as the names of the catalogue. */
+export interface Organism { family: string; genus: string; species: string; indication?: string }
 
-export function organismOf(a: Pick<Antibiogram, "family" | "genus" | "species">): Organism {
+export function organismOf(a: { family: { name: string }; genus: string; species: string; indication?: string }): Organism {
   let genus = a.genus.trim().toLowerCase().replace(/\s+/g, " ");
   let species = a.species.trim().toLowerCase().replace(/\s+/g, " ");
   if (!genus && species.includes(" ")) [genus, species] = [species.split(" ")[0], species.split(" ").slice(1).join(" ")];
@@ -72,7 +76,7 @@ export function organismOf(a: Pick<Antibiogram, "family" | "genus" | "species">)
   const words = species.split(" ");
   if (words.length > 1 && genus && (words[0] === genus || words[0] === `${genus[0]}.`)) species = words.slice(1).join(" ");
   if (/^spp?\.?$/.test(species)) species = "";
-  return { family: a.family.name.toLowerCase(), genus, species };
+  return { family: a.family.name.toLowerCase(), genus, species, indication: a.indication ?? "" };
 }
 
 /** "genus" or "genus species" (species may be followed by more words, e.g. "pneumoniae complex"). */
@@ -128,6 +132,9 @@ export const SUPPLEMENTARY_TESTS: SupplementaryTest[] = [
   { key: "inducible_clindamycin", label: "Inducible clindamycin resistance (D-test)", options: POS_NEG,
     applies: (o) => staphylococci(o) || streptococci(o) || corynebacteria(o) },
   { key: "mec", label: "mecA/mecC gene or PBP2a", options: POS_NEG, applies: staphylococci },
+  // Breakpoint table, staphylococci, benzylpenicillin note: with a zone >= 26 mm the edge decides.
+  { key: "penicillin_zone_edge", label: "Edge of the benzylpenicillin zone", applies: sAureus,
+    options: [{ value: "sharp", label: "Sharp (“cliff”) or uncertain" }, { value: "fuzzy", label: "Fuzzy (“beach”)" }] },
   { key: "van", label: "Glycopeptide resistance gene", applies: enterococci,
     options: [{ value: "vanA", label: "vanA detected" }, { value: "vanB", label: "vanB detected" }, { value: "negative", label: "Not detected" }] },
   { key: "esbl", label: "ESBL confirmation (gradient, broth or molecular test)", options: POS_NEG, applies: enterobacterales },
@@ -549,9 +556,11 @@ function enterobacteralesRules(ctx: Context) {
       agents: s.map((k) => iso.label(k)),
       message: `${list(s.map((k) => iso.label(k)))} susceptible: note that monotherapy may infrequently select resistant mutants.` });
   }
-  if ((ampcHigh || ampcLow) && iso.notR("cefuroxime", "cefaclor"))
-    inferred(ctx, "ER Enterobacterales 5", src(5), "C", "Susceptible to cefuroxime in a species with chromosomal AmpC (therapy not recommended)",
-      ["cefuroxime", "cefaclor"].filter((k) => iso.tested(k)), "R", true);
+  // Also without a category: the breakpoints of cefuroxime are not for most of these species.
+  const ceph2 = ["cefuroxime", "cefaclor"].filter((k) => iso.tested(k));
+  if ((ampcHigh || ampcLow) && ceph2.some((k) => iso.cat(k) !== "R"))
+    inferred(ctx, "ER Enterobacterales 5", src(5), "C", `${list(ceph2.map((k) => iso.label(k)))} not resistant in a species with chromosomal AmpC (therapy not recommended)`,
+      ceph2, "R", true);
   if (is(o, "escherichia coli", "raoultella") || klebsiella) {
     const r = [...thirdGen, "cefepime"].filter((k) => iso.R(k));
     if (r.length) {
@@ -685,6 +694,16 @@ function staphylococcusRules(ctx: Context) {
     const pens = PENICILLINS.filter((k) => ["ampicillin", "amoxicillin", "piperacillin"].includes(k) || (iso.tested(k) && k !== "benzylpenicillin"));
     inferred(ctx, "ER Staphylococcus 2", src(2), "C", "Resistant to benzylpenicillin (penicillinase)", pens, "R", true);
   }
+  if (sAureus(o) && iso.S("benzylpenicillin")) {
+    const edge = ctx.tests.penicillin_zone_edge, source = "EUCAST breakpoint tables, Staphylococcus, benzylpenicillin note";
+    if (edge === "sharp")
+      inferred(ctx, "Penicillin zone edge", source, "", "Sharp edge of the benzylpenicillin zone (penicillinase)",
+        ["benzylpenicillin", "ampicillin", "amoxicillin", "piperacillin", ...(iso.tested("ticarcillin") ? ["ticarcillin"] : [])], "R", true, URL_BP);
+    else if (edge !== "fuzzy")
+      ctx.fire({ id: "Penicillin zone edge", kind: "warning", source, url: URL_BP, agents: [iso.label("benzylpenicillin")],
+        message: "Examine the edge of the benzylpenicillin zone with transmitted light before reporting it susceptible, and record it " +
+          "in the supplementary tests: if it is sharp, or in case of doubt, report resistant." });
+  }
   mlsb(ctx, "ER Staphylococcus 3", src(3), "A", true);
   if (iso.cat("erythromycin") === "S" && iso.R("clindamycin"))
     ctx.fire({ id: "ER Staphylococcus 4", kind: "warning", source: src(4), url: URL_ER, grade: "C", agents: [iso.label("clindamycin")],
@@ -726,18 +745,25 @@ function tetracyclineRule(ctx: Context, id: string, source: string, tigecycline:
   }
 }
 
+/** Screen for high-level aminoglycoside resistance in enterococci: the breakpoint tables give its zone diameter in
+ *  a note (gentamicin 30 µg < 8 mm, streptomycin 300 µg < 14 mm), so the measurement itself has no category. */
+function highLevel(iso: Isolate, key: string, content: string, limit: number): Cat | null {
+  const ds = iso.of(key).filter((r) => r.m.antibiotic.disk_content === content).map((r) => Math.round(r.m.diameter_mm));
+  return ds.length ? (Math.min(...ds) < limit ? "R" : "S") : null;
+}
+
 function enterococcusRules(ctx: Context) {
   const { iso, o } = ctx;
   const src = (n: number) => `EUCAST Expert Rules, Enterococcus spp. (2025), rule ${n}`;
   if (is(o, "enterococcus faecalis", "enterococcus faecium") && iso.R("ampicillin"))
     inferred(ctx, "ER Enterococcus 1", src(1), "C", "Resistant to ampicillin", ["amoxicillin", "piperacillin", "imipenem"], "R", true);
-  const gen = iso.cat("gentamicin");
+  const gen = iso.cat("gentamicin") ?? highLevel(iso, "gentamicin", "30", 8);
   if (gen === "R") ctx.fire({ id: "ER Enterococcus 2", kind: "warning", source: src(2), url: URL_ER, grade: "B", agents: [iso.label("gentamicin")],
     message: "High-level gentamicin resistance: combinations with gentamicin and other aminoglycosides (except streptomycin) " +
       "are no longer synergistic; test for high-level streptomycin resistance." });
   else if (gen === "S") ctx.fire({ id: "ER Enterococcus 2", kind: "inference", source: src(2), url: URL_ER, grade: "B", agents: [iso.label("gentamicin")],
     message: "No high-level gentamicin resistance: gentamicin can be reported effective for synergy with cell-wall active agents." });
-  const str = iso.cat("streptomycin");
+  const str = iso.cat("streptomycin") ?? highLevel(iso, "streptomycin", "300", 14);
   if (str === "R") ctx.fire({ id: "ER Enterococcus 3", kind: "warning", source: src(3), url: URL_ER, grade: "B", agents: [iso.label("streptomycin")],
     message: "High-level streptomycin resistance: combinations of streptomycin with beta-lactams are no longer synergistic." });
   else if (str === "S") ctx.fire({ id: "ER Enterococcus 3", kind: "inference", source: src(3), url: URL_ER, grade: "B", agents: [iso.label("streptomycin")],
@@ -865,6 +891,63 @@ function otherGroupsRules(ctx: Context) {
       message: "Resistant to erythromycin and susceptible to clindamycin: test for inducible clindamycin resistance (ermX); if inducible, report clindamycin resistant." });
 }
 
+// ---- species without a disk diffusion breakpoint for an agent whose disk has one for other species
+
+/** Rows of the breakpoint tables with a note instead of a zone diameter: the disk is in the catalogue because of
+ *  other species, so its result is categorised with a breakpoint that is not for this one. */
+const NO_DISK_BREAKPOINT: { id: string; name: string; org: (o: Organism) => boolean; since?: number; unless?: string; message: string }[] = [
+  { id: "ciprofloxacin", name: "Ciprofloxacin", org: salmonella, unless: "pefloxacin",
+    message: "The ciprofloxacin disk does not exclude fluoroquinolone resistance in Salmonella: do not report ciprofloxacin " +
+      "susceptible from this disk; use the pefloxacin 5 µg disk or determine the ciprofloxacin MIC." },
+  { id: "fosfomycin iv", name: "Fosfomycin iv", org: (o) => enterobacterales(o) && !!o.genus && !is(o, "escherichia coli"), since: 16,
+    message: "The fosfomycin iv zone breakpoint is only for E. coli; EUCAST discourages the test in other Enterobacterales." },
+  { id: "trimethoprim", name: "Trimethoprim", org: (o) => o.genus === "proteus", since: 16,
+    message: "There is no trimethoprim zone breakpoint for Proteus (insufficient clinical evidence): do not report it susceptible." },
+  { id: "benzylpenicillin", name: "Benzylpenicillin", org: (o) => cons(o) && !is(o, "staphylococcus lugdunensis"),
+    message: "There is no benzylpenicillin zone breakpoint for this species: no method detects its penicillinase reliably. " +
+      "Do not report benzylpenicillin susceptible." },
+  { id: "cefoxitin", name: "Cefoxitin", since: 16,
+    org: (o) => is(o, "staphylococcus pseudintermedius", "staphylococcus intermedius", "staphylococcus schleiferi", "staphylococcus coagulans"),
+    message: "The cefoxitin disk is not reliable to detect methicillin resistance in this species: use the oxacillin 1 µg disk " +
+      "(S ≥ 20 mm, R < 20 mm)." },
+];
+
+function noDiskBreakpoint(ctx: Context, version?: string) {
+  for (const x of NO_DISK_BREAKPOINT) {
+    if (!x.org(ctx.o) || (x.since && version && parseFloat(version) < x.since) || (x.unless && ctx.iso.cat(x.unless))) continue;
+    if (ctx.iso.results.some((r) => r.m.antibiotic.name === x.name && r.cat !== "R"))
+      ctx.fire({ id: `No disk breakpoint (${x.id})`, kind: "warning", source: "EUCAST breakpoint tables, notes", url: URL_BP,
+        agents: [x.name], message: x.message });
+  }
+}
+
+/** Results categorised with the breakpoint of other species: saved before the species was taken into account, chosen
+ *  by hand, or the organism was edited afterwards. */
+function breakpointOfOtherSpecies(ctx: Context) {
+  const covered = new Set(ctx.rules.filter((r) => r.id.startsWith("No disk breakpoint")).flatMap((r) => r.agents));
+  const used = ctx.iso.results.filter((r) => r.cat && r.m.breakpoint && !covered.has(r.m.antibiotic.name));
+  const of = (status: string) => used.filter((r) => speciesStatus(r.m.breakpoint!, r.m.antibiotic.name, ctx.o) === status);
+  const text = (rs: Result[]) => rs.map((r) => `${r.m.antibiotic.name} (“${r.m.breakpoint!.case || "General"}”)`);
+  const agents = (rs: Result[]) => [...new Set(rs.map((r) => r.m.antibiotic.name))];
+  const no = of("no"), unknown = of("unknown");
+  if (no.length) ctx.fire({ id: "Breakpoint of other species", kind: "warning", source: "Breakpoint tables", url: URL_BP, agents: agents(no),
+    message: `Categorised with a breakpoint that is not for this species: ${list(text(no))}. Do not report these categories; ` +
+      "analyse the plate again to use the breakpoint of the species, if there is one." });
+  if (unknown.length) ctx.fire({ id: "Breakpoint depends on species", kind: "warning", source: "Breakpoint tables", url: URL_BP, agents: agents(unknown),
+    message: `The breakpoint used is only for some species: ${list(text(unknown))}. Check that it is for this isolate` +
+      `${ctx.o.genus && ctx.o.species ? "" : ", and enter its genus and species"}.` });
+  const other = used.filter((r) => !r.m.antibiotic.custom && indicationFit(r.m.breakpoint!.case, ctx.o.indication) === "other");
+  if (other.length) ctx.fire({ id: "Breakpoint of other indication", kind: "warning", source: "Breakpoint tables", url: URL_BP, agents: agents(other),
+    message: `Categorised with a breakpoint that is not for the indication of the antibiogram (${indicationLabel(ctx.o.indication)}): ` +
+      `${list(text(other))}. Do not report these categories for it; analyse the plate again to use its breakpoint, if there is one.` });
+  if (ctx.o.indication === "meningitis") {
+    const general = used.filter((r) => !r.m.antibiotic.custom && r.cat !== "R" && indicationFit(r.m.breakpoint!.case, "meningitis") === "general"
+      && !/all indications|\(screen/i.test(r.m.breakpoint!.case));
+    if (general.length) ctx.fire({ id: "Breakpoint not for meningitis", kind: "warning", source: "Breakpoint tables", url: URL_BP, agents: agents(general),
+      message: `The standard gives no specific breakpoint for meningitis for ${list(text(general))}: do not report these results as susceptible for meningitis.` });
+  }
+}
+
 // ---- Areas of Technical Uncertainty, from the breakpoint notes
 
 const ATU = /(?:Area of Technical Uncertainty \(ATU\):|ATU of)\s*(\d+)(?:\s*-\s*(\d+))?\s*mm/i;
@@ -906,7 +989,7 @@ function duplicateReadings(ctx: Context, measurements: Measurement[]) {
 /** ``esbl``: status of the ESBL phenotype (esblStatus in phenotypes.ts, which includes the manual decision); the
  *  rules that depend on ESBL production use it. */
 export function evaluate(a: Pick<Antibiogram, "family" | "genus" | "species" | "plates"> & { supplementary_tests?: Record<string, string> },
-  standard?: Pick<Standard, "name">, esbl?: EsblStatus): Evaluation {
+  standard?: Pick<Standard, "name"> & { version?: string }, esbl?: EsblStatus): Evaluation {
   const o = organismOf(a);
   const measurements = a.plates.flatMap((p) => p.measurements);
   const tests = Object.fromEntries([...supplementaryTestsFor(a).map((t) => t.key), ...Object.keys(FREE_TEXT_TESTS)]
@@ -926,7 +1009,11 @@ export function evaluate(a: Pick<Antibiogram, "family" | "genus" | "species" | "
   else if (streptococci(o)) streptococcusRules(ctx);
   if (haemophilus(o)) haemophilusRules(ctx);
   otherGroupsRules(ctx);
-  if (!standard || standard.name.toUpperCase().startsWith("EUCAST")) technicalUncertainty(ctx);
+  if (!standard || standard.name.toUpperCase().startsWith("EUCAST")) {
+    noDiskBreakpoint(ctx, standard?.version);
+    technicalUncertainty(ctx);
+  }
+  breakpointOfOtherSpecies(ctx);
   duplicateReadings(ctx, measurements);
 
   // Reported category per measurement: forced rules ("regardless of the test result") win, the most

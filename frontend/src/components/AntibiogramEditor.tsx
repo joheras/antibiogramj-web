@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Antibiogram, AntibiogramUpdate } from "../api";
 import { genusSuggestions, speciesSuggestions } from "../expertRules";
 import { QC_SOURCE } from "../qc";
+import { IndicationSelect } from "./AntibioticTags";
 import { QcStrainSelect } from "./Qc";
 
 /** Edits the organism data of an antibiogram (the family cannot change: it selects the breakpoints). */
@@ -10,11 +11,11 @@ export default function AntibiogramEditor({ antibiogram: a, onSave, onCancel }: 
 }) {
   const [data, setData] = useState<AntibiogramUpdate>({
     genus: a.genus, species: a.species, strain: a.strain, sample: a.sample, comments: a.comments,
-    supplementary_tests: a.supplementary_tests, qc_strain: a.qc_strain,
+    supplementary_tests: a.supplementary_tests, qc_strain: a.qc_strain, indication: a.indication ?? "",
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const set = (k: keyof Omit<AntibiogramUpdate, "supplementary_tests" | "qc_strain">) =>
+  const set = (k: keyof Omit<AntibiogramUpdate, "supplementary_tests" | "qc_strain" | "indication">) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setData({ ...data, [k]: e.target.value });
   const id = `ab${a.id}`;
 
@@ -39,6 +40,10 @@ export default function AntibiogramEditor({ antibiogram: a, onSave, onCancel }: 
         <label>Strain<input value={data.strain} onChange={set("strain")} maxLength={100} /></label>
         <label>Sample<input value={data.sample} onChange={set("sample")} maxLength={100} /></label>
       </div>
+      <label>Indication
+        <IndicationSelect value={data.indication ?? ""} onChange={(indication) => setData({ ...data, indication })} />
+        <span className="muted small">The results already saved keep their breakpoints; those of another indication are warned of.</span>
+      </label>
       <label>Quality-control strain ({QC_SOURCE})
         <QcStrainSelect value={data.qc_strain} onChange={(qc_strain) => setData({ ...data, qc_strain })} />
       </label>

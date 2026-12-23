@@ -15,11 +15,14 @@ import {
   uploadCapture, type DriveFile, type Folders, type InboxItem, type Permission, type ShareRole, type SyncRecord,
 } from "./drive";
 import * as auth from "./googleAuth";
-import localApi, { backupBlob, experimentRecords, experimentUid, experimentUids, importBackupFile, renewExperimentUid } from "./localApi";
+import { deletedExperiments, forgetDeletions } from "./deletions";
+import {
+  backupBlob, experimentRecords, experimentUid, experimentUids, importBackupFile, removeExperiment, renewExperimentUid, type StoredExperiment,
+} from "./localApi";
 import { announceShare, invitationsFor, type Invitation } from "./invites";
 import { pickerConfigured, pickSharedFiles } from "./picker";
 import {
-  backupHash, experimentHash, listSyncFiles, summary, syncExperiments, syncInfo, type ExperimentRecords, type LocalStore, type SyncResult,
+  backupHash, experimentHash, listSyncFiles, summary, syncExperiments, syncInfo, LocalChangedError, type ExperimentRecords, type LocalStore, type SyncResult,
   type SyncState,
 } from "./sync";
 
@@ -275,31 +278,32 @@ export async function setSyncAll(on: boolean) {
   if (on) void syncNow().catch(() => undefined);
 }
 
-/** The hash of an experiment as stored in this browser. */
-async function storedHash(blob: Blob): Promise<string> {
-  const uid = (JSON.parse(await blob.text()) as { experiments: { uid?: string }[] }).experiments[0]?.uid;
-  const r = (await experimentRecords()).find((x) => x.experiment.uid === uid);
-  return r ? experimentHash(r as unknown as ExperimentRecords) : "";
+const hashOf = (r: StoredExperiment) => experimentHash(r as unknown as ExperimentRecords);
+
+/** The records of an experiment, if they still have that hash. The caller's transaction compares them again: a
+ *  hash cannot be computed inside an IndexedDB transaction. */
+async function unchanged(id: number, hash: string): Promise<StoredExperiment> {
+  const r = (await experimentRecords()).find((x) => x.experiment.id === id);
+  if (!r || await hashOf(r) !== hash) throw new LocalChangedError();
+  return r;
 }
 
 /** The experiments of this browser seen by sync.ts. */
 const store: LocalStore = {
   list: async () => Promise.all((await experimentRecords()).map(async (r) => ({
-    id: r.experiment.id, uid: r.experiment.uid, name: r.experiment.name, hash: await experimentHash(r as unknown as ExperimentRecords),
+    id: r.experiment.id, uid: r.experiment.uid, name: r.experiment.name, hash: await hashOf(r),
   }))),
   async export(id) {
     const blob = await backupBlob([id]);
     return { blob, hash: await backupHash(JSON.parse(await blob.text())) };
   },
   async add(blob) {
-    await importBackupFile(blob);
-    return storedHash(blob);
+    return hashOf((await importBackupFile(blob)).stored[0]);
   },
-  async replace(id, blob) {
-    await importBackupFile(blob, id);
-    return storedHash(blob);
+  async replace(id, blob, expected) {
+    return hashOf((await importBackupFile(blob, id, await unchanged(id, expected))).stored[0]);
   },
-  remove: (id) => localApi.deleteExperiment(id),
+  remove: async (id, expected) => removeExperiment(id, await unchanged(id, expected)),
   detach: (id, name) => renewExperimentUid(id, name),
 };
 
@@ -330,10 +334,11 @@ export function syncNow(only?: string): Promise<SyncResult> {
     const key = await accountId();
     const state = load<SyncState>(kSyncState(key), {});
     const ignored = new Set(load<string[]>(kIgnored(key), []));
+    const deletedBefore = deletedExperiments(), deleted = new Set(deletedBefore);
     setStatus({ busy: "Syncing experiments with Google Drive…" });
     try {
       const folder = await withFolders((f) => client.folder("Sync", f.root));
-      const r = await syncExperiments(client, folder, store, state, { device: deviceName(), all: syncAllEnabled(), only, ignored });
+      const r = await syncExperiments(client, folder, store, state, { device: deviceName(), all: syncAllEnabled(), only, ignored, deleted });
       const changed = r.events.some((e) => LOCAL_CHANGES.has(e.kind));
       const conflicts = r.events.filter((e) => e.kind === "conflict");
       const detached = r.events.filter((e) => e.kind === "detached");
@@ -356,6 +361,7 @@ export function syncNow(only?: string): Promise<SyncResult> {
     } finally {
       save(kSyncState(key), state);
       save(kIgnored(key), [...ignored]);
+      forgetDeletions([...deletedBefore].filter((uid) => !deleted.has(uid)));
       setStatus({ busy: null });
     }
   });

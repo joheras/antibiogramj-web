@@ -150,6 +150,9 @@ class ExperimentSummary(ExperimentOut):
     plate_count: int
 
 
+Indication = Literal["", "uti", "urinary", "systemic", "meningitis", "endocarditis", "pneumonia"]  # indication.py
+
+
 def _known_qc_strain(value: str) -> str:
     if value and qc.strain(value) is None:
         raise ValueError(f"Unknown QC strain: {value}")
@@ -164,6 +167,7 @@ class BacteriaIn(BaseModel):
     sample: str = Field(default="", max_length=100)
     comments: str = Field(default="", max_length=1000)
     qc_strain: str = Field(default="", max_length=50)
+    indication: Indication = ""
 
     _qc = field_validator("qc_strain")(_known_qc_strain)
 
@@ -191,7 +195,7 @@ class MeasurementOut(ORM):
     original_standard_id: int | None = None
     original_category: str | None = None
     original_overridden: bool | None = None
-
+    previous_case: str | None = None
 
     @field_validator("blank_disk", mode="before")
     @classmethod
@@ -223,6 +227,7 @@ SUPPLEMENTARY_TESTS: dict[str, set[str]] = {
     "ampc_confirmation": {"positive", "negative"},
     "carbapenemase_synergy_mm": {str(mm) for mm in range(2, 11)},
     # manual ESBL decision and the reporting of ESBL producers
+    "penicillin_zone_edge": {"sharp", "fuzzy"},
     "esbl_override": {"confirmed", "excluded"},
     "esbl_report": {"resistant"},
 }
@@ -242,6 +247,7 @@ class AntibiogramOut(ORM):
     created_at: datetime
     supplementary_tests: dict[str, str] = Field(default_factory=dict)
     qc_strain: str = ""
+    indication: str = ""
     plates: list[PlateOut]
 
     @field_validator("supplementary_tests", mode="before")
@@ -263,6 +269,7 @@ class AntibiogramUpdate(BaseModel):
     comments: str = Field(default="", max_length=1000)
     supplementary_tests: dict[str, str] = Field(default_factory=dict)
     qc_strain: str = Field(default="", max_length=50)
+    indication: Indication = ""
 
     _qc = field_validator("qc_strain")(_known_qc_strain)
 
@@ -340,6 +347,8 @@ class Suggestion(BaseModel):
     antibiotic_id: int
     code: str               # lexicon code read, e.g. "AK 30"
     confidence: float       # OCR log-likelihood ratio, 0 = perfect reading
+    # Disk content of the catalogue antibiotic when it is not the printed one (e.g. "5" for a CTX 30 disk).
+    other_content: str | None = None
 
 
 class Identification(BaseModel):
@@ -362,6 +371,9 @@ class HalosIn(BaseModel):
     antibiotic_ids: list[int] = Field(max_length=40)
     family_id: int
     standard_id: int
+    genus: str = Field(default="", max_length=100)    # some breakpoints are only for some species
+    species: str = Field(default="", max_length=100)
+    indication: Indication = ""
     disk_mm: float = Field(default=6.0, gt=0, le=50)
 
 

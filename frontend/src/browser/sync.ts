@@ -9,8 +9,10 @@
 //   * only one side changed           -> that side wins (upload, or replace the local experiment);
 //   * both changed (or a read-only shared experiment was edited here) -> the Drive version wins in place and the
 //     local version is kept as a separate "conflict copy" experiment (it syncs as a new experiment): nothing is lost;
-//   * deleted here and unchanged in Drive -> the file becomes a tombstone (small file, deleted=1) so that the other
-//     computers delete it too; an experiment edited elsewhere is never deleted (the edit wins and it comes back).
+//   * deleted here by the user and unchanged in Drive -> the file becomes a tombstone (small file, deleted=1) so that the other
+//     computers delete it too; an experiment edited elsewhere is never deleted (the edit wins and it comes back);
+//   * missing here but not deleted by the user (the browser lost its database) -> downloaded again.
+// An experiment that is changed here while the sync runs is left alone until the next one (LocalChangedError).
 // No imports of DOM or IndexedDB code: scripts/test-drive.mts runs it in Node with a fake Drive and a fake store.
 
 import { DriveClient, DriveError, quote, type DriveFile } from "./drive.ts"; // with ".ts": also run by Node
@@ -74,6 +76,11 @@ export type SyncState = Record<string, SyncedRecord>;
 
 export interface LocalExperiment { id: number; uid: string; name: string; hash: string }
 
+/** The local experiment is not the one the sync decided about: it was changed or deleted meanwhile. */
+export class LocalChangedError extends Error {
+  constructor() { super("It was being changed here at the same time; it will be synced again."); }
+}
+
 /** The experiments of this browser (localApi.ts in the app, a fake in the tests). */
 export interface LocalStore {
   list(): Promise<LocalExperiment[]>;
@@ -81,9 +88,11 @@ export interface LocalStore {
   export(id: number): Promise<{ blob: Blob; hash: string }>;
   /** Adds the experiment of a sync file, keeping its uid; resolves with its hash as stored here. */
   add(blob: Blob): Promise<string>;
-  /** Replaces a local experiment by the version in a sync file (keeps the local id); resolves with its hash. */
-  replace(id: number, blob: Blob): Promise<string>;
-  remove(id: number): Promise<void>;
+  /** Replaces a local experiment by the version in a sync file (keeps the local id); resolves with its hash.
+   *  Rejects with LocalChangedError, without writing, if the hash of the experiment is not ``expected`` any more. */
+  replace(id: number, blob: Blob, expected: string): Promise<string>;
+  /** Same check as ``replace``. */
+  remove(id: number, expected: string): Promise<void>;
   /** Gives a local experiment a new uid and name: it becomes a different experiment (a copy). */
   detach(id: number, name: string): Promise<void>;
 }
@@ -102,6 +111,8 @@ export interface SyncOptions {
   only?: string;
   /** Files of other people that the user removed from this browser: they are not downloaded again. */
   ignored: Set<string>;
+  /** Uids the user deleted in this browser (removed from the set once Drive knows, or when they come back). */
+  deleted: Set<string>;
   now?: Date;
 }
 
@@ -195,13 +206,15 @@ async function syncPass(c: DriveClient, folder: string, store: LocalStore, state
         link(hash, f.id);
         event("uploaded");
       } else if (!L && R && !info!.deleted) {
-        if (!S || info!.hash !== S.hash) {
-          // New in Drive, or changed elsewhere after it was deleted here (the edit wins).
+        if (!S || info!.hash !== S.hash || !opts.deleted.has(uid)) {
+          // New in Drive, changed elsewhere after it was deleted here (the edit wins), or lost by this browser.
           link(info!.hash, R.id, await store.add(await c.download(R.id)));
+          opts.deleted.delete(uid);
           event("downloaded");
         } else if (R.ownedByMe === false) {
           // Someone else's experiment removed from this browser: forget it, do not delete it for its owner.
           opts.ignored.add(R.id);
+          opts.deleted.delete(uid);
           delete state[uid];
           event("unlinked");
         } else {
@@ -210,6 +223,7 @@ async function syncPass(c: DriveClient, folder: string, store: LocalStore, state
             name: `${safeName(info!.name)} (deleted).antibiogramj.json`, appProperties: { ...props(uid, info!.name, ""), deleted: "1" },
           });
           delete state[uid];
+          opts.deleted.delete(uid);
           event("deletedInDrive");
         }
       } else if (!L && R) {
@@ -221,7 +235,7 @@ async function syncPass(c: DriveClient, folder: string, store: LocalStore, state
           delete state[uid];
           event("detached");
         } else if (S && L.hash === (S.local ?? S.hash)) {
-          await store.remove(L.id);
+          await store.remove(L.id, L.hash);
           delete state[uid];
           event("deleted");
         } else {
@@ -247,7 +261,7 @@ async function syncPass(c: DriveClient, folder: string, store: LocalStore, state
           link(hash, R.id);
           event("uploaded");
         } else if (!localChanged) {
-          link(info!.hash, R.id, await store.replace(L.id, await c.download(R.id)));
+          link(info!.hash, R.id, await store.replace(L.id, await c.download(R.id), L.hash));
           event("updated");
         } else {
           // Both changed, or a read-only shared experiment was edited here: keep both versions.

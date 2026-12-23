@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, categorise, standardLabel, type ExperimentDetail, type ExperimentSummary } from "../api";
+import { api, setByHand, standardLabel, type ExperimentDetail, type ExperimentSummary } from "../api";
 import { useSession } from "../session";
 
 /** "Reinterpret with…": copies the experiment and categorises the measured diameters with another standard. */
@@ -16,7 +16,7 @@ export default function ReinterpretPanel({ experiment, onCancel, onDone }: {
   const suffix = ` (${standardLabel(experiment.standard)})`; // same default name as the API
   const baseName = (experiment.name.endsWith(suffix) && experiment.name.slice(0, -suffix.length)) || experiment.name;
   const manual = experiment.antibiograms.flatMap((a) => a.plates.flatMap((p) => p.measurements)).filter((m) =>
-    m.original_standard_id == null && m.category !== categorise(m.diameter_mm, m.breakpoint, experiment.standard)).length;
+    m.original_standard_id == null && setByHand(m, m.breakpoint, experiment.standard)).length;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

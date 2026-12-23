@@ -44,6 +44,8 @@ export interface Measurement {
   blank_disk?: boolean;
   /** Set on the measurements of a reinterpretation: the first interpretation (standard, category, set by hand). */
   original_standard_id?: number | null; original_category?: string | null; original_overridden?: boolean | null;
+  /** Reinterpretations: case of the breakpoint used before, when the new standard has no breakpoint for it (to check). */
+  previous_case?: string | null;
 }
 export interface Plate {
   id: number; antibiogram_id: number; experiment_id: number; original_filename: string; disk_mm: number; px_per_mm: number;
@@ -56,6 +58,8 @@ export interface Antibiogram {
   supplementary_tests: Record<string, string>;
   /** EUCAST QC strain (e.g. "ATCC 25922", see qc.ts) or "" for a clinical isolate. */
   qc_strain: string;
+  /** What the isolate is from (indication.ts); "" when not given. */
+  indication?: string;
 }
 export interface ExperimentSummary {
   id: number; name: string; comments: string; standard_id: number; created_at: string;
@@ -79,10 +83,11 @@ export interface HaloResult {
 }
 export interface BacteriaIn {
   family_id: number; genus: string; species: string; strain: string; sample: string; comments: string; qc_strain: string;
+  indication?: string;
 }
 export interface AntibiogramUpdate {
   genus: string; species: string; strain: string; sample: string; comments: string;
-  supplementary_tests: Record<string, string>; qc_strain: string;
+  supplementary_tests: Record<string, string>; qc_strain: string; indication?: string;
 }
 export interface MeasurementIn {
   antibiotic_id: number; breakpoint_id: number | null; disk: Circle; halo_r: number;
@@ -104,7 +109,8 @@ export interface Identification {
   confidence?: number | null;             // OCR log-likelihood ratio, 0 = perfect
   code_read?: string | null;
   text_read?: string | null;
-  suggestions?: { antibiotic_id: number; code: string; confidence: number }[];
+  /** ``other_content``: disk content of the catalogue antibiotic when it is not the printed one ("5" for a CTX 30 disk). */
+  suggestions?: { antibiotic_id: number; code: string; confidence: number; other_content?: string | null }[];
 }
 
 export interface Api {
@@ -145,7 +151,7 @@ export interface Api {
   process(id: string, crop: Circle | null, autoContrast: boolean): Promise<{ width: number; height: number }>;
   detectDisks(id: string): Promise<{ disks: Circle[] }>;
   identify(id: string, disks: Circle[], context?: { family_id: number; standard_id: number }): Promise<{ results: Identification[] }>;
-  halos(id: string, data: { disks: Circle[]; antibiotic_ids: number[]; family_id: number; standard_id: number; disk_mm: number }):
+  halos(id: string, data: { disks: Circle[]; antibiotic_ids: number[]; family_id: number; standard_id: number; genus: string; species: string; indication?: string; disk_mm: number }):
     Promise<{ px_per_mm: number; results: HaloResult[] }>;
   savePlate(data: {
     upload_id: string; antibiogram_id: number | null; experiment_id: number | null;
@@ -182,14 +188,7 @@ export function download({ url, filename }: Download): void {
   a.remove();
 }
 
-// Same rules as backend/app/standards.py::categorise.
-export function categorise(diameter: number, bp: Breakpoint | null | undefined, std: Standard): string {
-  if (!bp || !bp.available || bp.susceptible === null || bp.resistant === null) return "Not available";
-  const s = bp.susceptible, r = bp.resistant;
-  if ((std.susceptible_op === ">=" && diameter >= s) || (std.susceptible_op === ">" && diameter > s)) return "Susceptible";
-  if ((std.resistant_op === "<" && diameter < r) || (std.resistant_op === "<=" && diameter <= r)) return "Resistant";
-  return "Intermediate";
-}
+export { categorise, changedCase, roundMm, setByHand } from "./interpretation";
 
 export const CATEGORIES = ["Susceptible", "Intermediate", "Resistant", "Not available"];
 
@@ -237,11 +236,6 @@ export function antibioticCounts(measurements: Pick<Measurement, "antibiotic">[]
   const counts = new Map<number, number>();
   for (const m of measurements) counts.set(m.antibiotic.id, (counts.get(m.antibiotic.id) ?? 0) + 1);
   return counts;
-}
-
-/** The breakpoint of the same case (e.g. "Uncomplicated UTI") as before, otherwise the first one. */
-export function pickBreakpoint(candidates: Breakpoint[], previousCase: string | null | undefined): Breakpoint | null {
-  return candidates.find((b) => previousCase && b.case === previousCase) ?? candidates[0] ?? null;
 }
 
 export function bacteriaLabel(a: Pick<Antibiogram, "genus" | "species" | "strain" | "sample">): string {

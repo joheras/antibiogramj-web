@@ -2,17 +2,21 @@
 // Worker with OpenCV.js. Mirrors backend/app/routers/*.py; nothing leaves the browser.
 
 import {
-  ApiError, categorise, CATEGORIES, CUSTOM_ID_BASE, pickBreakpoint, standardLabel, type Antibiogram, type Antibiotic, type Api,
+  ApiError, categorise, CATEGORIES, changedCase, CUSTOM_ID_BASE, setByHand, standardLabel, type Antibiogram, type Antibiotic, type Api,
   type Breakpoint, type Circle, type CustomAntibiotic, type CustomAntibioticIn, type Download, type ExperimentDetail,
   type ExperimentSummary, type Family, type HaloResult, type Identification, type Plate, type Standard, type User,
 } from "../api";
+import { cleanIndication } from "../indication";
+import { pickBreakpoint, type Isolate } from "../breakpointSpecies";
 import { cleanCustomAntibiotic, customKey } from "../customAntibiotics";
 import catalogJson from "./catalog.json";
 import * as db from "./db";
+import { rememberDeletion } from "./deletions";
+import { LocalChangedError } from "./sync";
 import type { LexiconEntry } from "./ocr";
 import type { Annotation, Commands } from "./worker";
 import { experimentWorkbook } from "../excel";
-import { FREE_TEXT_TESTS, SUPPLEMENTARY_TESTS } from "../expertRules";
+import { FREE_TEXT_TESTS, organismOf, SUPPLEMENTARY_TESTS } from "../expertRules";
 import { qcStrain } from "../qc";
 import { reportProgress } from "../progress";
 
@@ -150,6 +154,7 @@ interface AntibiogramRec {
   id: number; experiment_id: number; family_id: number; genus: string; species: string; strain: string;
   sample: string; comments: string; created_at: string; supplementary_tests?: Record<string, string>;
   qc_strain?: string; // added after the first release
+  indication?: string; // idem
 }
 
 /** Only EUCAST QC strains of qc.ts ("" = clinical isolate). */
@@ -171,6 +176,7 @@ interface MeasurementRec {
   blank_disk?: boolean; // added with custom antibiotics
   // Only in reinterpretations: the first interpretation of the measurement (see Measurement in ../api.ts).
   original_standard_id?: number | null; original_category?: string | null; original_overridden?: boolean | null;
+  previous_case?: string; // only when the breakpoint of the new standard is for another case
 }
 interface PlateRec {
   id: number; antibiogram_id: number; experiment_id: number; original_filename: string; disk_mm: number;
@@ -188,7 +194,7 @@ function toPlate(p: PlateRec): Plate {
       standard_id: m.standard_id, disk_cx: m.disk_cx, disk_cy: m.disk_cy, disk_r: m.disk_r, halo_r: m.halo_r,
       diameter_mm: m.diameter_mm, category: m.category, microcolonies: m.microcolonies, interpretation: m.interpretation,
       blank_disk: !!m.blank_disk, original_standard_id: m.original_standard_id ?? null, original_category: m.original_category ?? null,
-      original_overridden: m.original_overridden ?? null,
+      original_overridden: m.original_overridden ?? null, previous_case: m.previous_case ?? null,
     })),
   };
 }
@@ -201,8 +207,8 @@ async function experimentDetail(id: number): Promise<ExperimentDetail> {
   const result: Antibiogram[] = [];
   for (const a of antibiograms.sort((x, y) => x.id - y.id)) {
     const plates = await db.getAll<PlateRec>("plates", "antibiogram_id", a.id);
-    const { family_id, supplementary_tests, qc_strain, ...rest } = a;
-    result.push({ ...rest, supplementary_tests: supplementary_tests ?? {}, qc_strain: qc_strain ?? "", family: familyById.get(family_id)!, plates: plates.sort((x, y) => x.id - y.id).map(toPlate) });
+    const { family_id, supplementary_tests, qc_strain, indication, ...rest } = a;
+    result.push({ ...rest, supplementary_tests: supplementary_tests ?? {}, qc_strain: qc_strain ?? "", indication: cleanIndication(indication), family: familyById.get(family_id)!, plates: plates.sort((x, y) => x.id - y.id).map(toPlate) });
   }
   return { ...e, reinterpreted_from: e.reinterpreted_from ?? null, standard: standardById.get(e.standard_id)!, antibiograms: result };
 }
@@ -214,9 +220,13 @@ for (const a of [...catalog.antibiotics].sort((x, y) => x.id - y.id)) {
   sameDisk.set(key, [...(sameDisk.get(key) ?? []), a.id]);
 }
 
+const isolateOf = (familyId: number, genus: string, species: string, indication?: string): Isolate =>
+  organismOf({ family: familyById.get(familyId)!, genus, species, indication });
+
 /** The measurements of a plate categorised with another standard (same as backend reinterpret_experiment). */
-function reinterpretPlate(p: PlateRec, familyId: number, standard: Standard): { measurements: MeasurementRec[]; annotations: Annotation[] } {
+function reinterpretPlate(p: PlateRec, a: AntibiogramRec, standard: Standard): { measurements: MeasurementRec[]; annotations: Annotation[] } {
   const measurements: MeasurementRec[] = [], annotations: Annotation[] = [];
+  const familyId = a.family_id, organism = isolateOf(familyId, a.genus, a.species, a.indication);
   for (const m of p.measurements) {
     const antibiotic = antibioticById.get(m.antibiotic_id) ?? unknownAntibiotic(m.antibiotic_id);
     let antibioticId = m.antibiotic_id, candidates = breakpointsFor(standard.id, familyId, antibioticId);
@@ -232,14 +242,16 @@ function reinterpretPlate(p: PlateRec, familyId: number, standard: Standard): { 
     }
     const previous = m.breakpoint_id !== null ? breakpointById.get(m.breakpoint_id) ?? null : null;
     // A custom antibiotic keeps its breakpoint (lab-defined), applied with the operators of the new standard.
-    const bp = (antibiotic.custom && candidates.find((b) => b.id === m.breakpoint_id)) || pickBreakpoint(candidates, previous?.case);
+    const bp = (antibiotic.custom && candidates.find((b) => b.id === m.breakpoint_id)) || pickBreakpoint(candidates, antibiotic.name, organism, previous?.case);
     const category = categorise(m.diameter_mm, bp, standard);
     const firstStandard = standardById.get(m.standard_id);
     const original = m.original_standard_id != null
       ? { original_standard_id: m.original_standard_id, original_category: m.original_category ?? null, original_overridden: m.original_overridden ?? null }
       : { original_standard_id: m.standard_id, original_category: m.category,
-          original_overridden: firstStandard ? m.category !== categorise(m.diameter_mm, previous, firstStandard) : null };
-    measurements.push({ ...m, antibiotic_id: antibioticId, breakpoint_id: bp?.id ?? null, standard_id: standard.id, category, ...original });
+          original_overridden: firstStandard ? setByHand(m, previous, firstStandard) : null };
+    const { previous_case: _p, ...rest } = m;
+    const changed = antibiotic.custom ? null : changedCase(previous, bp);
+    measurements.push({ ...rest, ...(changed ? { previous_case: changed } : {}), antibiotic_id: antibioticId, breakpoint_id: bp?.id ?? null, standard_id: standard.id, category, ...original });
     annotations.push({ disk: { cx: m.disk_cx, cy: m.disk_cy, r: m.disk_r }, halo_r: m.halo_r, code: antibiotic.code, category,
       s_r: bp?.susceptible ? (bp.susceptible * p.px_per_mm) / 2 : null, r_r: bp?.resistant ? (bp.resistant * p.px_per_mm) / 2 : null });
   }
@@ -319,7 +331,8 @@ function decide(r: Awaited<ReturnType<Commands["identify"]>>[number], context?: 
     const entry = catalog.disk_codes.lexicon[c.entry];
     const aid = resolveEntry(entry, withBreakpoints);
     if (aid !== null && !suggestions.some((s) => s.antibiotic_id === aid))
-      suggestions.push({ antibiotic_id: aid, code: `${entry.letters} ${entry.content}`, confidence: c.confidence });
+      suggestions.push({ antibiotic_id: aid, code: `${entry.letters} ${entry.content}`, confidence: c.confidence,
+        other_content: catalog.disk_codes.printed[aid] !== entry.content ? antibioticById.get(aid)!.disk_content : null });
   }
   const best = r.ocr.candidates[0];
   const bestEntry = best ? catalog.disk_codes.lexicon[best.entry] : null;
@@ -328,7 +341,9 @@ function decide(r: Awaited<ReturnType<Commands["identify"]>>[number], context?: 
     code_read: bestEntry ? `${bestEntry.letters} ${bestEntry.content}` : null, text_read: r.ocr.freeText || null,
     confidence: best ? best.confidence : null,
   };
-  if (best && suggestions.length && best.confidence >= OCR_AUTO_ACCEPT) Object.assign(out, { antibiotic_id: suggestions[0].antibiotic_id, source: "ocr", review: false });
+  // Read well, but if its breakpoints are for another disk content the user must check it.
+  if (best && suggestions.length && best.confidence >= OCR_AUTO_ACCEPT)
+    Object.assign(out, { antibiotic_id: suggestions[0].antibiotic_id, source: "ocr", review: !!suggestions[0].other_content });
   else if (r.antibioticId !== null) Object.assign(out, { antibiotic_id: r.antibioticId, source: "template" });
   return out;
 }
@@ -478,13 +493,9 @@ export const localApi: Api = {
   },
 
   async deleteExperiment(id) {
-    await db.write(["experiments", "antibiograms", "plates", "blobs"], async (tx) => {
-      for (const a of await db.txGetAll<AntibiogramRec>(tx, "antibiograms", "experiment_id", id)) {
-        await deletePlates(tx, await db.txGetAll<PlateRec>(tx, "plates", "antibiogram_id", a.id));
-        await db.del(tx, "antibiograms", a.id);
-      }
-      await db.del(tx, "experiments", id);
-    });
+    const uid = (await db.get<ExperimentRec>("experiments", id))?.uid;
+    await removeExperiment(id);
+    if (uid) rememberDeletion(uid); // only what the user deletes is deleted in Google Drive
   },
 
   async updateAntibiogram(id, data) {
@@ -495,6 +506,7 @@ export const localApi: Api = {
         ...a, genus: data.genus.slice(0, 100), species: data.species.slice(0, 100), strain: data.strain.slice(0, 100),
         sample: data.sample.slice(0, 100), comments: data.comments.slice(0, 1000),
         supplementary_tests: cleanTests(data.supplementary_tests), qc_strain: cleanQc(data.qc_strain),
+        indication: cleanIndication(data.indication),
       });
     });
   },
@@ -545,7 +557,7 @@ export const localApi: Api = {
       for (const p of (await db.getAll<PlateRec>("plates", "antibiogram_id", a.id)).sort((x, y) => x.id - y.id)) {
         const image = await db.get<Blob>("blobs", p.image_key);
         if (!image) throw notFound();
-        const { measurements, annotations } = reinterpretPlate(p, a.family_id, standard);
+        const { measurements, annotations } = reinterpretPlate(p, a, standard);
         plates.push({ p, image, measurements, annotated: await call("annotate", { image, annotations }) });
       }
       copies.push({ a, plates });
@@ -637,7 +649,7 @@ export const localApi: Api = {
     const radii = await call("halos", { uploadId: id, disks: data.disks });
     const results: HaloResult[] = radii.map((haloR, i) => {
       const candidates = breakpointsFor(standard.id, data.family_id, data.antibiotic_ids[i]);
-      const chosen = candidates[0] ?? null;
+      const chosen = pickBreakpoint(candidates, antibioticById.get(data.antibiotic_ids[i])!.name, isolateOf(data.family_id, data.genus, data.species, data.indication));
       const diameter = diameterMm(haloR, scale);
       return { halo_r: haloR, diameter_mm: diameter, breakpoints: candidates, breakpoint_id: chosen?.id ?? null,
         category: categorise(diameter, chosen, standard) };
@@ -657,7 +669,7 @@ export const localApi: Api = {
     } else if (body.experiment_id !== null && body.bacteria) {
       if (!(await db.get("experiments", body.experiment_id))) throw notFound();
       if (!familyById.has(body.bacteria.family_id)) throw invalid("Unknown bacteria family");
-      antibiogram = { experiment_id: body.experiment_id, ...body.bacteria, qc_strain: cleanQc(body.bacteria.qc_strain), created_at: now() };
+      antibiogram = { experiment_id: body.experiment_id, ...body.bacteria, qc_strain: cleanQc(body.bacteria.qc_strain), indication: cleanIndication(body.bacteria.indication), created_at: now() };
     } else {
       throw invalid("Give an antibiogram, or an experiment and the bacteria data");
     }
@@ -676,7 +688,9 @@ export const localApi: Api = {
     const annotations: Annotation[] = [];
     for (const m of body.measurements) {
       const candidates = breakpointsFor(standard.id, antibiogram.family_id, m.antibiotic_id);
-      const bp = m.breakpoint_id === null ? candidates[0] ?? null : candidates.find((b) => b.id === m.breakpoint_id);
+      const bp = m.breakpoint_id === null
+        ? pickBreakpoint(candidates, antibioticById.get(m.antibiotic_id)!.name, isolateOf(antibiogram.family_id, antibiogram.genus, antibiogram.species, antibiogram.indication))
+        : candidates.find((b) => b.id === m.breakpoint_id);
       if (bp === undefined) throw invalid("Breakpoint does not apply");
       const diameter = diameterMm(m.halo_r, scale);
       const category = m.category && CATEGORIES.includes(m.category) ? m.category : categorise(diameter, bp, standard);
@@ -735,13 +749,48 @@ export const localApi: Api = {
 
 // ------------------------------------------------- Google Drive sync (cloud.ts)
 
+/** An experiment with its records, in the order of their ids. */
+export interface StoredExperiment { experiment: ExperimentRec; antibiograms: AntibiogramRec[]; plates: PlateRec[] }
+
+async function readExperiment(tx: IDBTransaction, id: number): Promise<StoredExperiment | null> {
+  const experiment = await db.txGet<ExperimentRec>(tx, "experiments", id);
+  if (!experiment) return null;
+  const byId = (a: { id: number }, b: { id: number }) => a.id - b.id;
+  const antibiograms = (await db.txGetAll<AntibiogramRec>(tx, "antibiograms", "experiment_id", id)).sort(byId);
+  const plates: PlateRec[] = [];
+  for (const a of antibiograms) plates.push(...await db.txGetAll<PlateRec>(tx, "plates", "antibiogram_id", a.id));
+  return { experiment, antibiograms, plates: plates.sort(byId) };
+}
+
+/** Throws (which aborts the transaction) if the experiment is not exactly the expected one any more. */
+async function assertUnchanged(tx: IDBTransaction, expected: StoredExperiment) {
+  const byId = (a: { id: number }, b: { id: number }) => a.id - b.id;
+  const text = (e: StoredExperiment | null) =>
+    e && JSON.stringify([e.experiment, [...e.antibiograms].sort(byId), [...e.plates].sort(byId)]);
+  if (text(await readExperiment(tx, expected.experiment.id)) !== text(expected)) throw new LocalChangedError();
+}
+
+/** Deletes an experiment with its plates, unless it is no longer as ``expected``. */
+export async function removeExperiment(id: number, expected?: StoredExperiment): Promise<void> {
+  await db.write(["experiments", "antibiograms", "plates", "blobs"], async (tx) => {
+    if (expected) await assertUnchanged(tx, expected);
+    for (const a of await db.txGetAll<AntibiogramRec>(tx, "antibiograms", "experiment_id", id)) {
+      await deletePlates(tx, await db.txGetAll<PlateRec>(tx, "plates", "antibiogram_id", a.id));
+      await db.del(tx, "antibiograms", a.id);
+    }
+    await db.del(tx, "experiments", id);
+  });
+}
+
 /**
  * Adds the experiments of a backup to the current data (never overwrites). ``kept`` are the uids of the
  * experiments added with their own identity (not as copies of an experiment already in this browser).
  * With ``replace`` (Drive sync), the experiment with that local id is replaced by the one of a backup of one
- * experiment, keeping its id.
+ * experiment, keeping its id, unless it is no longer as ``expected`` (LocalChangedError, nothing is written).
+ * ``stored`` are the added experiments as they were written.
  */
-export async function importBackupFile(file: Blob, replace?: number): Promise<{ count: number; kept: string[] }> {
+export async function importBackupFile(file: Blob, replace?: number, expected?: StoredExperiment):
+  Promise<{ count: number; kept: string[]; stored: StoredExperiment[] }> {
   let backup: Backup;
   try {
     backup = JSON.parse(await file.text());
@@ -795,7 +844,8 @@ export async function importBackupFile(file: Blob, replace?: number): Promise<{ 
   const counts = new Map<number, number>();
   for (const t of existingTemplates) counts.set(t.antibiotic_id, (counts.get(t.antibiotic_id) ?? 0) + 1);
 
-  await db.write(["experiments", "antibiograms", "plates", "blobs", "templates", "custom_antibiotics"], async (tx) => {
+  const stored = await db.write(["experiments", "antibiograms", "plates", "blobs", "templates", "custom_antibiotics"], async (tx) => {
+    if (replace !== undefined && expected) await assertUnchanged(tx, expected);
     for (const c of newCustom) await db.put(tx, "custom_antibiotics", c);
     const expIds = new Map<number, number>(), abgIds = new Map<number, number>();
     const putBlob = async (key: string) => {
@@ -834,10 +884,11 @@ export async function importBackupFile(file: Blob, replace?: number): Promise<{ 
       counts.set(antibioticId, (counts.get(antibioticId) ?? 0) + 1);
       await db.put(tx, "templates", { antibiotic_id: antibioticId, blob_key: await putBlob(t.blob_key) });
     }
+    return Promise.all([...expIds.values()].map((id) => readExperiment(tx, id))) as Promise<StoredExperiment[]>;
   });
   templatesReady = null; // reload with the imported templates
   forgetCustom();
-  return { count: backup.experiments.length, kept };
+  return { count: backup.experiments.length, kept, stored };
 }
 
 /** The backup file of the given experiments (all of them, with the learned templates, when omitted). */

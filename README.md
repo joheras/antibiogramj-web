@@ -82,8 +82,14 @@ breakpoints are never modified), and new standards are always appended to `SEED_
   are listed as not available; organism groups with no zone diameter breakpoint at all (*N. gonorrhoeae*,
   *N. meningitidis*, *H. pylori*, *M. tuberculosis*, *L. pneumophila*, *B. cepacia* complex) are left out.
 * Indications, routes and species (e.g. "iv", "(uncomplicated UTI only)", "(meningitis)", "S. aureus") go to the
-  breakpoint *case*; when there are several, the first one is preselected and the others can be chosen in the
-  wizard. The EUCAST notes for the disk test, the Area of Technical Uncertainty (ATU), screening tests, off-scale
+  breakpoint *case*. The one for the genus and species of the isolate is preselected, using the table of species of
+  `backend/seed/breakpoint_species.json` (the frontend has a copy; the tests check that they are the same). When the
+  species is needed and not given, or the standard has no breakpoint for it, none is preselected and the wizard says so.
+  The optional **indication** of the
+  antibiogram (uncomplicated UTI, urinary origin, systemic, meningitis…) selects the breakpoint too; without it, the first
+  one is preselected, clinical breakpoints before screening tests. The others can be chosen in the wizard.
+* Breakpoints in brackets, screening tests and breakpoints of a single indication are marked beside the result and in the
+  Excel export (*Restrictions of the breakpoint*): their category is not enough by itself. The EUCAST notes for the disk test, the Area of Technical Uncertainty (ATU), screening tests, off-scale
   breakpoints (S ≥ 50 mm) and breakpoints in brackets are copied to the breakpoint notes.
 * EUCAST renamed the table *Enterobacteriaceae* to **Enterobacterales** (it applies to the whole order). It keeps
   the existing family name *Enterobacteriaceae* in the app, so the same bacteria family works with every
@@ -101,6 +107,13 @@ not an uncertain result. With EUCAST standards valid from 2019 (EUCAST 16.1) the
 **"Susceptible, increased exposure"**; with EUCAST 6.0 and CLSI it is "Intermediate", its meaning in those
 standards. The stored value is still "Intermediate" (compatible with existing data and the desktop application).
 With an off-scale breakpoint (S ≥ 50 mm) wild-type isolates are categorised I and must never be reported S.
+
+Diameters are measured in tenths of a millimetre but **interpreted to the nearest whole millimetre**, as EUCAST reads
+zones (`backend/app/standards.py::categorise`, `frontend/src/interpretation.ts`). Earlier versions compared the tenths:
+saved results keep the category they had, and a reinterpretation or a new plate uses the rounded value.
+
+**Tests.** `npm test` in `frontend/` and `python -m pytest` in `backend/` run on every pull request and before every
+deployment to GitHub Pages (`.github/workflows/tests.yml`).
 
 ### Quality control
 
@@ -133,7 +146,7 @@ original experiment is not modified. Every copied result keeps its first interpr
 and whether the category had been set by hand), shown in the **Original** column of the experiment and plate pages
 and in the Excel export (columns *Standard*, *Original standard*, *Original category*). Manual categories are not
 carried over: they were decided with the other breakpoints. The breakpoint of the same case (e.g. "uncomplicated UTI
-only") is used when the new standard has it, otherwise the first one; antibiotics or organism groups without a
+only") is used when the new standard has it, otherwise the one for the species; antibiotics or organism groups without a
 zone-diameter breakpoint in the new standard become **Not available** (the experiment page says how many).
 Antibiotics listed under another drug class in each standard (same name and disk) are matched.
 
@@ -269,6 +282,7 @@ npm run build:browser   # static site in dist-browser/ (~31 MB: OpenCV.js, onnxr
 npm run validate:cv     # checks the OpenCV.js and OCR ports against the Python results (tests/images/1.tiff)
 npm run test:rules      # checks the EUCAST expert system on synthetic isolates
 npm run test:phenotypes # checks the resistance phenotypes (ESBL, AmpC, carbapenemases, MRSA)
+npm run test:species    # checks the choice of the breakpoint by species (same cases as the backend)
 npm run test:drive      # checks the Google Drive client and the sync engine against a mocked Drive API
 npm run test:results    # checks the sorting and grouping of the results tables
 npm run test:custom     # checks custom antibiotics, blank disks and repeated antibiotics

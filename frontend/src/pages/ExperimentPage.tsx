@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { antibioticCounts, api, bacteriaLabel, download, familyLabel, MODE, standardLabel, type Antibiogram, type AntibiogramUpdate,
   type ExperimentDetail, type Measurement } from "../api";
 import AsyncImage from "../components/AsyncImage";
-import AntibioticTags from "../components/AntibioticTags";
+import { indicationLabel } from "../indication";
+import AntibioticTags, { CaseWarning, RestrictionTags } from "../components/AntibioticTags";
 import CategoryBadge from "../components/CategoryBadge";
 import AntibiogramEditor from "../components/AntibiogramEditor";
 import ExpertRulesPanel from "../components/ExpertRulesPanel";
@@ -46,8 +47,8 @@ export default function ExperimentPage() {
   }
 
   async function updateAntibiogram(a: Antibiogram, data: Partial<AntibiogramUpdate>) {
-    const { genus, species, strain, sample, comments, supplementary_tests, qc_strain } = a;
-    await api.updateAntibiogram(a.id, { genus, species, strain, sample, comments, supplementary_tests, qc_strain, ...data });
+    const { genus, species, strain, sample, comments, supplementary_tests, qc_strain, indication } = a;
+    await api.updateAntibiogram(a.id, { genus, species, strain, sample, comments, supplementary_tests, qc_strain, indication, ...data });
     load();
   }
 
@@ -119,6 +120,7 @@ export default function ExperimentPage() {
                 {familyLabel(a.family.name, exp.standard)}
                 {a.strain && <> · strain {a.strain}</>}
                 {a.sample && <> · sample {a.sample}</>}
+                {a.indication && <> · {indicationLabel(a.indication)}</>}
                 {" · "}{new Date(a.created_at).toLocaleDateString()}
               </p>
               {a.comments && <p>{a.comments}</p>}
@@ -165,7 +167,7 @@ export default function ExperimentPage() {
                   ...g.rows.map(({ m, plate }) => (
                   <tr key={m.id}>
                     <td>{m.antibiotic.name} <span className="muted">{m.antibiotic.disk_content}</span>
-                      <AntibioticTags m={m} count={counts.get(m.antibiotic.id)} /></td>
+                      <AntibioticTags m={m} count={counts.get(m.antibiotic.id)} /><RestrictionTags breakpoint={m.breakpoint} /><CaseWarning m={m} /></td>
                     <td>{m.antibiotic.code}</td>
                     <td className="muted small">{antibioticClass(m.antibiotic)}</td>
                     <td>{plate}</td>
