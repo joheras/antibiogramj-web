@@ -211,6 +211,7 @@ class PlateOut(ORM):
     disk_mm: float
     px_per_mm: float
     created_at: datetime
+    edited_at: datetime | None = None
     measurements: list[MeasurementOut]
 
 
@@ -409,3 +410,21 @@ class PlateIn(BaseModel):
     bacteria: BacteriaIn | None = None
     disk_mm: float = Field(default=6.0, gt=0, le=50)
     measurements: list[MeasurementIn] = Field(min_length=1, max_length=40)
+
+
+# ---------------------------------------------------------- editing a plate
+class PlateZonesIn(BaseModel):
+    """Zones and breakpoints for disks of a saved plate."""
+
+    disks: list[CircleIO] = Field(min_length=1, max_length=40)
+    antibiotic_ids: list[int] = Field(min_length=1, max_length=40)
+    measure: bool = True  # False: only the breakpoints, with the disk itself as the zone
+
+
+class MeasurementEdit(MeasurementIn):
+    id: int | None = None  # the measurement of the plate it corrects; None: a disk that was missing
+
+
+class PlateUpdate(BaseModel):
+    disk_mm: float = Field(gt=0, le=50)
+    measurements: list[MeasurementEdit] = Field(min_length=1, max_length=40)

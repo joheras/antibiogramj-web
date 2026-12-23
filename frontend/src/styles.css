@@ -407,3 +407,7 @@ th.sorted .sort-mark { opacity: 1; color: var(--accent); }
 tr.class-group td { background: var(--surface-2); font-weight: 600; font-size: 0.8rem; color: var(--muted); }
 .esbl-decision { margin: 10px 0 12px; }
 .esbl-decision .form-grid { align-items: end; }
+
+/* Correcting a saved plate */
+.edit-tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .5rem 0; }
+.edit-tools label { flex: 0 1 9rem; margin: 0; }

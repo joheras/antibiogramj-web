@@ -34,7 +34,7 @@ export default function PlatePage() {
   }, [id]);
 
   const experimentId = plate?.experiment_id;
-  const imageUrl = useImageUrl(plate ? () => api.plateImage(plate.id, annotated) : null, [plate?.id, annotated]);
+  const imageUrl = useImageUrl(plate ? () => api.plateImage(plate.id, annotated, plate.edited_at) : null, [plate?.id, plate?.edited_at, annotated]);
 
   async function remove() {
     if (!plate || !confirm("Delete this plate and its measurements? This cannot be undone.")) return;
@@ -65,11 +65,13 @@ export default function PlatePage() {
           <p className="muted">
             {plate.original_filename} · {new Date(plate.created_at).toLocaleString()} · disk {plate.disk_mm} mm ·
             {" "}{plate.px_per_mm.toFixed(1)} px/mm
+            {plate.edited_at && <> · edited {new Date(plate.edited_at).toLocaleString()}</>}
           </p>
           {standards.length > 0 && <p className="muted">Interpreted with <span className="tag">{standards.join(", ")}</span></p>}
         </div>
         <div className="actions">
-          <button onClick={() => api.plateImage(plate.id, true).then((url) => download({ url, filename: `plate-${plate.id}-annotated.jpg` }))}>Download image</button>
+          <Link className="button" to={`/plates/${plate.id}/edit`}>Edit plate</Link>
+          <button onClick={() => api.plateImage(plate.id, true, plate.edited_at).then((url) => download({ url, filename: `plate-${plate.id}-annotated.jpg` }))}>Download image</button>
           <button className="danger ghost" onClick={remove}>Delete plate</button>
         </div>
       </div>

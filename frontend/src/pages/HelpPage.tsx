@@ -215,7 +215,8 @@ export default function HelpPage() {
             <h3><span className="step-num">4</span>Antibiotics</h3>
             <p>The code printed on each disk (e.g. <i>FOX 30</i>, <i>AK 30</i>) is read with text recognition (OCR) and
               matched against the antibiotics of the catalogue, including the codes used by other manufacturers (e.g. BD
-              <i>AN</i> for amikacin). Disks read with high confidence are marked <span className="auto">auto</span>. When
+              <i>AN</i> for amikacin). Disks read with high confidence are marked <span className="auto">auto</span>: look at them too, a
+              wrong antibiotic makes the whole result wrong. When
               the code is of a disk content without breakpoints in the standard (e.g. <i>CTX 30</i> with EUCAST, which uses
               5 µg), the disk is marked <span className="auto review">check</span>, because its zones are not comparable. When
               the code cannot be read with confidence, the antibiotic suggested by the stored disk images is marked
@@ -290,6 +291,12 @@ export default function HelpPage() {
               reported after the expert rules, and the expert-system messages. <b>Export to Excel</b> downloads an .xlsx
               workbook with all the measurements of the experiment. <b>Edit</b> changes the organism data of an
               antibiogram; plates, antibiograms and experiments can be deleted.</p>
+            <h3>Correct a saved plate</h3>
+            <p><b>Edit plate</b>, in the plate view, opens the saved image with its disks and zones: change an antibiotic, a zone,
+              the breakpoint, the category or the notes of a disk, move, add or remove a disk, or correct the disk diameter
+              (which changes all the diameters). Nothing is stored until you press <b>Save changes</b>; the previous values are
+              not kept. Another antibiotic takes its own breakpoint, and a category you had set by hand for the previous one is
+              dropped. Measuring a zone again also replaces the adjustment you had made.</p>
             <p>The <b>Class</b> column gives the antibiotic class (penicillins, cephalosporins, carbapenems,
               aminoglycosides, fluoroquinolones…). Click a column header (<i>Antibiotic</i>, <i>Class</i>, <i>Plate</i>,
               <i> Diameter</i>, <i>Category</i>, <i>Reported</i>) to sort the table; a second click reverses the order and a

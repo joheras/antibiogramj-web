@@ -140,7 +140,7 @@ export default function ExperimentPage() {
           <div className="plates">
             {a.plates.map((p, i) => (
               <Link key={p.id} to={`/plates/${p.id}`} className="plate-thumb" title={p.original_filename}>
-                <AsyncImage load={() => api.plateImage(p.id, true)} deps={[p.id]} alt={`Plate ${i + 1}`} />
+                <AsyncImage load={() => api.plateImage(p.id, true, p.edited_at)} deps={[p.id, p.edited_at]} alt={`Plate ${i + 1}`} />
                 <span>Plate {i + 1}</span>
               </Link>
             ))}

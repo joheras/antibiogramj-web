@@ -181,7 +181,7 @@ interface MeasurementRec {
 }
 interface PlateRec {
   id: number; antibiogram_id: number; experiment_id: number; original_filename: string; disk_mm: number;
-  px_per_mm: number; created_at: string; image_key: string; annotated_key: string; measurements: MeasurementRec[];
+  px_per_mm: number; created_at: string; edited_at?: string; image_key: string; annotated_key: string; measurements: MeasurementRec[];
 }
 interface TemplateRec { id?: number; antibiotic_id: number; blob_key: string }
 
@@ -278,6 +278,35 @@ function forgetUrl(key: string) {
   urlCache.delete(key);
 }
 
+const sameBytes = async (a: Blob, b: Blob) => {
+  if (a.size !== b.size) return false;
+  const [x, y] = await Promise.all([a, b].map(async (v) => new Uint8Array(await v.arrayBuffer())));
+  return x.every((v, i) => v === y[i]);
+};
+
+/** A saved plate with its antibiogram, standard and image. */
+async function savedPlate(id: number): Promise<{ p: PlateRec; a: AntibiogramRec; standard: Standard; image: Blob }> {
+  const p = await db.get<PlateRec>("plates", id);
+  const a = p && await db.get<AntibiogramRec>("antibiograms", p.antibiogram_id);
+  const e = a && await db.get<ExperimentRec>("experiments", a.experiment_id);
+  const standard = e && standardById.get(e.standard_id);
+  if (!p || !a || !standard) throw notFound();
+  const image = await db.get<Blob>("blobs", p.image_key);
+  if (!image) throw invalid("The image of this plate was lost: it cannot be corrected");
+  return { p, a, standard, image };
+}
+
+/** A measured zone with the breakpoints of its antibiotic for the isolate. */
+function zoneResult(zone: { r: number; review: boolean }, antibioticId: number, scale: number, standard: Standard,
+  o: { family_id: number; genus: string; species: string; indication?: string }): HaloResult {
+  const candidates = breakpointsFor(standard.id, o.family_id, antibioticId);
+  const chosen = pickBreakpoint(candidates, (antibioticById.get(antibioticId) ?? unknownAntibiotic(antibioticId)).name,
+    isolateOf(o.family_id, o.genus, o.species, o.indication));
+  const diameter = diameterMm(zone.r, scale);
+  return { halo_r: zone.r, diameter_mm: diameter, review: zone.review, breakpoints: candidates, breakpoint_id: chosen?.id ?? null,
+    category: categorise(diameter, chosen, standard) };
+}
+
 async function deletePlates(tx: IDBTransaction, plates: PlateRec[]) {
   for (const p of plates) {
     await db.del(tx, "plates", p.id);
@@ -343,7 +372,7 @@ function decide(r: Awaited<ReturnType<Commands["identify"]>>[number], context?: 
     confidence: best ? best.confidence : null,
   };
   // Read well, but if its breakpoints are for another disk content the user must check it.
-  if (best && suggestions.length && best.confidence >= OCR_AUTO_ACCEPT)
+  if (best && suggestions.length && r.ocr.sure && best.confidence >= OCR_AUTO_ACCEPT)
     Object.assign(out, { antibiotic_id: suggestions[0].antibiotic_id, source: "ocr", review: !!suggestions[0].other_content });
   else if (r.antibioticId !== null) Object.assign(out, { antibiotic_id: r.antibioticId, source: "template" });
   return out;
@@ -532,6 +561,88 @@ export const localApi: Api = {
     return blobUrl(annotated ? p.annotated_key : p.image_key);
   },
 
+  async plateHalos(id, data) {
+    if (!data.disks.length || data.disks.length !== data.antibiotic_ids.length) throw invalid("One antibiotic is required for every disk");
+    await ensureCustom();
+    const { p, a, standard, image } = await savedPlate(id);
+    const zones = data.measure === false ? data.disks.map((d) => ({ r: d.r, review: false })) : await call("plateHalos", { image, disks: data.disks });
+    return { px_per_mm: p.px_per_mm, results: zones.map((z, i) => zoneResult(z, data.antibiotic_ids[i], p.px_per_mm, standard, a)) };
+  },
+
+  /** Same as update_plate in the backend. */
+  async updatePlate(id, body) {
+    await ensureCustom();
+    const { p, a, standard, image } = await savedPlate(id);
+    if (!body.measurements.length) throw invalid("The plate has no antibiotics");
+    if (!(body.disk_mm > 0 && body.disk_mm <= 50)) throw invalid("The disk diameter is not valid");
+    const before = new Map(p.measurements.map((m, i) => [p.id * 1000 + i, m]));
+    const scale = body.disk_mm === p.disk_mm ? p.px_per_mm : p.px_per_mm * p.disk_mm / body.disk_mm;
+    const measurements: MeasurementRec[] = [], annotations: Annotation[] = [];
+    const learn: { antibioticId: number; disk: Circle }[] = [], forget: { antibioticId: number; disk: Circle }[] = [];
+    for (const m of body.measurements) {
+      const old = m.id !== undefined ? before.get(m.id) : undefined;
+      if (m.id !== undefined && !before.delete(m.id)) throw invalid("Unknown measurement: the plate was changed elsewhere, reload the page");
+      // A custom antibiotic deleted since then can stay as it was.
+      const antibiotic = antibioticById.get(m.antibiotic_id) ?? (old?.antibiotic_id === m.antibiotic_id ? unknownAntibiotic(m.antibiotic_id) : null);
+      if (!antibiotic || !(m.halo_r > 0)) throw invalid("Unknown antibiotic");
+      const bp = breakpointsFor(standard.id, a.family_id, m.antibiotic_id).find((b) => b.id === m.breakpoint_id) ?? null;
+      if (!bp && m.breakpoint_id !== null) throw invalid("Breakpoint does not apply");
+      const diameter = diameterMm(m.halo_r, scale);
+      const category = m.category && CATEGORIES.includes(m.category) ? m.category : categorise(diameter, bp, standard);
+      const { original_standard_id, original_category, original_overridden, previous_case, ...kept } = old ?? {};
+      const sameAntibiotic = old?.antibiotic_id === m.antibiotic_id;
+      measurements.push({ ...kept,
+        ...(sameAntibiotic && old!.diameter_mm === diameter && original_standard_id != null ? { original_standard_id, original_category, original_overridden } : {}),
+        ...(sameAntibiotic && old!.breakpoint_id === m.breakpoint_id && previous_case ? { previous_case } : {}),
+        antibiotic_id: m.antibiotic_id, breakpoint_id: bp?.id ?? null, standard_id: standard.id,
+        disk_cx: m.disk.cx, disk_cy: m.disk.cy, disk_r: m.disk.r, halo_r: m.halo_r, diameter_mm: diameter, category,
+        microcolonies: m.microcolonies, interpretation: m.interpretation.slice(0, 1000), blank_disk: !!m.blank_disk });
+      annotations.push({ disk: m.disk, halo_r: m.halo_r, code: antibiotic.code, category,
+        s_r: bp?.susceptible ? (bp.susceptible * scale) / 2 : null, r_r: bp?.resistant ? (bp.resistant * scale) / 2 : null });
+      if (!sameAntibiotic || !!old!.blank_disk !== !!m.blank_disk) {
+        if (old && !old.blank_disk) forget.push({ antibioticId: old.antibiotic_id, disk: { cx: old.disk_cx, cy: old.disk_cy, r: old.disk_r } });
+        if (!m.blank_disk) learn.push({ antibioticId: m.antibiotic_id, disk: m.disk });
+      }
+    }
+    for (const old of before.values()) {
+      if (!old.blank_disk) forget.push({ antibioticId: old.antibiotic_id, disk: { cx: old.disk_cx, cy: old.disk_cy, r: old.disk_r } });
+    }
+    const annotated = await call("annotate", { image, annotations });
+    // The code learned with a wrong antibiotic, or from a disk removed, is forgotten, and learned with the right one.
+    const templates = await db.getAll<TemplateRec>("templates");
+    const wrong: TemplateRec[] = [], letters = await call("letters", { image, disks: [...forget, ...learn].map((x) => x.disk) });
+    for (const [i, f] of forget.entries()) {
+      for (const t of templates.filter((x) => x.antibiotic_id === f.antibioticId)) {
+        const blob = await db.get<Blob>("blobs", t.blob_key);
+        if (blob && letters[i] && await sameBytes(blob, letters[i]!)) wrong.push(t);
+      }
+    }
+    await db.write(["plates", "blobs", "templates"], async (tx) => {
+      const current = await db.txGet<PlateRec>(tx, "plates", id);
+      if (!current || JSON.stringify(current) !== JSON.stringify(p)) throw invalid("The plate was changed elsewhere, reload the page");
+      const annotatedKey = newKey();
+      await db.put(tx, "blobs", annotated, annotatedKey);
+      await db.del(tx, "blobs", p.annotated_key);
+      await db.put(tx, "plates", { ...p, disk_mm: body.disk_mm, px_per_mm: scale, annotated_key: annotatedKey, measurements, edited_at: now() });
+      for (const t of wrong) {
+        await db.del(tx, "templates", t.id!);
+        await db.del(tx, "blobs", t.blob_key);
+      }
+      for (const [i, l] of learn.entries()) {
+        const blob = letters[forget.length + i];
+        const n = templates.filter((t) => t.antibiotic_id === l.antibioticId && !wrong.includes(t)).length
+          + learn.slice(0, i).filter((x) => x.antibioticId === l.antibioticId).length;
+        if (!blob || n >= TEMPLATES_PER_ANTIBIOTIC) continue;
+        const key = newKey();
+        await db.put(tx, "blobs", blob, key);
+        await db.put(tx, "templates", { antibiotic_id: l.antibioticId, blob_key: key } satisfies TemplateRec);
+      }
+    });
+    forgetUrl(p.annotated_key);
+    if (forget.length || learn.length) templatesReady = null;
+    return localApi.plate(id);
+  },
+
   async reinterpretExperiment(id, data) {
     const source = await db.get<ExperimentRec>("experiments", id);
     if (!source) throw notFound();
@@ -636,13 +747,7 @@ export const localApi: Api = {
     if (data.antibiotic_ids.some((a) => !antibioticById.has(a))) throw invalid("Unknown antibiotic");
     const scale = pxPerMm(data.disks, data.disk_mm);
     const zones = await call("halos", { uploadId: id, disks: data.disks });
-    const results: HaloResult[] = zones.map((zone, i) => {
-      const candidates = breakpointsFor(standard.id, data.family_id, data.antibiotic_ids[i]);
-      const chosen = pickBreakpoint(candidates, antibioticById.get(data.antibiotic_ids[i])!.name, isolateOf(data.family_id, data.genus, data.species, data.indication));
-      const diameter = diameterMm(zone.r, scale);
-      return { halo_r: zone.r, diameter_mm: diameter, review: zone.review, breakpoints: candidates, breakpoint_id: chosen?.id ?? null,
-        category: categorise(diameter, chosen, standard) };
-    });
+    const results = zones.map((zone, i) => zoneResult(zone, data.antibiotic_ids[i], scale, standard, data));
     return { px_per_mm: scale, results };
   },
 

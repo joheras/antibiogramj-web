@@ -47,7 +47,8 @@ ADDED_COLUMNS = [("antibiograms", "supplementary_tests", "JSON"),
                  ("measurements", "original_overridden", "BOOLEAN"),
                  ("measurements", "previous_case", "VARCHAR(500)"),
                  ("antibiotics", "owner_id", "INTEGER REFERENCES users(id)"),
-                 ("measurements", "blank_disk", "BOOLEAN")]
+                 ("measurements", "blank_disk", "BOOLEAN"),
+                 ("plates", "edited_at", "TIMESTAMP WITH TIME ZONE")]
 
 
 def add_missing_columns(bind=None) -> None:

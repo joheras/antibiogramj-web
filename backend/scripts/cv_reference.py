@@ -47,7 +47,7 @@ reference = {
     "halo_r": [round(z.r, 2) for z in zones],
     "halo_review": [z.review for z in zones],
     "ocr": [{"codes": [c.entry.code for c in r.candidates], "confidence": [c.confidence for c in r.candidates],
-             "free_text": r.free_text} for r in readings],
+             "free_text": r.free_text, "sure": r.sure} for r in readings],
 }
 out = FRONTEND / "scripts" / "cv-reference.json"
 out.write_text(json.dumps(reference, indent=1))

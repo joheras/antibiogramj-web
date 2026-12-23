@@ -14,13 +14,20 @@ const SIZE = 400;          // disks are resampled to SIZE x SIZE pixels
 const LINE_HEIGHT = 48;    // recogniser input height
 const LENGTH_WEIGHT = 1;
 const GLYPH_FRACTION = 0.2;
-const STOP_AT = -0.5;      // stop the coarse orientation sweep at a reading this good
+const STOP_AT = -0.5;      // stop the coarse orientation sweep at a reading this good...
+const STOP_CLEAR = -1;     // ...if the text itself is this clear (log-likelihood of the free reading)
+const MIN_CONFIDENCE = -2; // a reading is sure from this confidence...
+const MIN_CLEAR = -3;      // ...and this clear
+const SHORT_CODE = 2;      // without a bar, codes this short (W 5, P 1) are often a piece of a longer one
+const BAR_LENGTH = 70;     // shortest bar under the code, in pixels of the resampled disk
+const BAR_STEPS = [-20, 0, 20]; // angles read around the upright position given by the bar
 // Output classes of seed/models/ppocr_rec.onnx (backend/scripts/build_ocr_model.py): CTC blank + these.
 const CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 export interface LexiconEntry { name: string; letters: string; content: string }
 export interface OcrCandidate { entry: number; confidence: number } // index into the lexicon
-export interface OcrReading { candidates: OcrCandidate[]; freeText: string; angle: number }
+/** ``sure``: clear enough to accept it without a review. */
+export interface OcrReading { candidates: OcrCandidate[]; freeText: string; angle: number; sure: boolean }
 
 /** The bits of onnxruntime-web used here (the browser and Node builds are loaded differently). */
 export interface Ort {
@@ -140,6 +147,39 @@ export function textMask(cv: CV, ink: Mask, maxDist = 0.36): Mask {
     }
     return Uint8Array.from(lab, (l) => keep[l]);
   });
+}
+
+/** Rotation that puts the bar printed under the code below it; null without exactly one bar. */
+export function uprightAngle(cv: CV, ink: Mask, mask: Mask): number | null {
+  let count = 0, mx = 0, my = 0;
+  for (let i = 0; i < mask.length; i++) if (mask[i]) { count++; mx += i % SIZE; my += Math.floor(i / SIZE); }
+  if (count < 20) return null;
+  mx /= count; my /= count;
+  const mod = (a: number, b: number) => ((a % b) + b) % b, deg = 180 / Math.PI;
+  const found = withMats((t) => {
+    const src = t(new cv.Mat(SIZE, SIZE, cv.CV_8UC1));
+    src.data.set(ink);
+    const labels = t(new cv.Mat()), stats = t(new cv.Mat()), cents = t(new cv.Mat());
+    const n: number = cv.connectedComponentsWithStats(src, labels, stats, cents, 8, cv.CV_32S);
+    const lab: Int32Array = labels.data32S, out: number[] = [];
+    for (let i = 1; i < n; i++) {
+      if (stats.data32S[i * 5 + 4] < SIZE * SIZE * 0.0005) continue;
+      const comp = t(cv.Mat.zeros(SIZE, SIZE, cv.CV_8UC1));
+      for (let k = 0; k < lab.length; k++) if (lab[k] === i) comp.data[k] = 1;
+      const contours = t(new cv.MatVector()), hierarchy = t(new cv.Mat());
+      cv.findContours(comp, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+      const rect = cv.minAreaRect(t(contours.get(0)));
+      const rw = rect.size.width, rh = rect.size.height, length = Math.max(rw, rh);
+      const x = rect.center.x - mx, y = rect.center.y - my;
+      if (length < BAR_LENGTH || length / Math.max(1, Math.min(rw, rh)) <= 3.5 || Math.hypot(x, y) < SIZE * 0.1) continue;
+      const along = rw >= rh ? rect.angle : rect.angle + 90;
+      // Under the text: perpendicular to the line from the text to the bar.
+      if (Math.abs(mod(Math.atan2(y, x) * deg - along + 90, 180) - 90) < 60) continue;
+      out.push(Math.atan2(-x, y) * deg);
+    }
+    return out;
+  });
+  return found.length === 1 ? mod(roundHalfEven(found[0] / 5) * 5, 360) : null;
 }
 
 /** Number of glyphs: ink components that are not small fragments of a larger one. */
@@ -315,19 +355,20 @@ export class DiskReader {
 
   async read(disk: Rgb, step = 20, top = 3): Promise<OcrReading> {
     const { cv } = this;
-    if (!this.entries.length || !disk.width || !disk.height) return { candidates: [], freeText: "", angle: 0 };
-    const mask = textMask(cv, robustBinary(cv, disk));
+    if (!this.entries.length || !disk.width || !disk.height) return { candidates: [], freeText: "", angle: 0, sure: false };
+    const ink = robustBinary(cv, disk), mask = textMask(cv, ink);
     const mask255 = Uint8Array.from(mask, (v) => v * 255);
     const gray = flatGray(cv, disk);
     const nGlyphs = countGlyphs(cv, mask);
     const prior = this.lengths.map((l) => -LENGTH_WEIGHT * Math.max(0, Math.abs(l - nGlyphs) - 1));
-    const best = new Map<string, { score: number; j: number; angle: number; free: string }>();
+    // By name; rank = score + clear (the likelihood of the free reading): of two codes that fit, the clearer text.
+    const best = new Map<string, { rank: number; score: number; j: number; angle: number; free: string; clear: number }>();
 
-    const evaluate = async (angle: number): Promise<number> => {
+    const evaluate = async (angle: number): Promise<{ rank: number; score: number; clear: number }> => {
       const rotated = rotate(cv, mask255, angle, 0);
       const mRot = Uint8Array.from(rotated, (v) => (v > 127 ? 1 : 0));
       const gRot = rotate(cv, gray, angle, 255);
-      let here = -Infinity;
+      let here = { rank: -Infinity, score: -Infinity, clear: -Infinity };
       for (const lines of layouts(mRot, gRot)) {
         const logits = await this.logits(lines);
         const T = logits.reduce((s, l) => s + l.T, 0), C = logits[0].C;
@@ -342,26 +383,37 @@ export class DiskReader {
         for (const j of order) {
           const name = this.lexicon[this.entries[j]].name;
           const cur = best.get(name);
-          if (!cur || scores[j] > cur.score) best.set(name, { score: scores[j], j, angle, free });
+          const score = Math.min(0, scores[j]);
+          if (!cur || score + ref > cur.rank) best.set(name, { rank: score + ref, score, j, angle, free, clear: ref });
         }
-        here = Math.max(here, ...scores);
+        const top = Math.min(0, Math.max(...scores));
+        if (top + ref > here.rank) here = { rank: top + ref, score: top, clear: ref };
       }
       return here;
     };
 
-    let a0 = 0, bestCoarse = -Infinity;
-    for (let a = 0; a < 360; a += step) {
-      const s = await evaluate(a);
-      if (s > bestCoarse) { bestCoarse = s; a0 = a; }
-      if (s >= STOP_AT) break;
-    }
-    for (const d of [-step / 3, step / 3]) await evaluate((((a0 + d) % 360) + 360) % 360);
-    if (!best.size) return { candidates: [], freeText: "", angle: 0 };
-    const ranked = [...best.values()].sort((x, y) => y.score - x.score);
+    const turn = (a: number) => ((a % 360) + 360) % 360;
+    const sweep = async (angles: number[]) => {
+      let a0 = angles[0], bestCoarse = -Infinity;
+      for (const a of angles) {
+        const { rank, score, clear } = await evaluate(a);
+        if (rank > bestCoarse) { bestCoarse = rank; a0 = a; }
+        if (score >= STOP_AT && clear >= STOP_CLEAR) break; // no need to try the other orientations
+      }
+      for (const d of [-step / 3, step / 3]) await evaluate(turn(a0 + d));
+    };
+    const upright = uprightAngle(cv, ink, mask);
+    if (upright !== null) await sweep(BAR_STEPS.map((d) => turn(upright + d)));
+    const byBar = [...best.values()].some((b) => b.score >= MIN_CONFIDENCE);
+    // No bar, or nothing read by it (then the other orientations are only suggestions).
+    if (!byBar) await sweep(Array.from({ length: Math.ceil(360 / step) }, (_, i) => i * step));
+    if (!best.size) return { candidates: [], freeText: "", angle: 0, sure: false };
+    const ranked = [...best.values()].sort((x, y) => y.rank - x.rank);
     return {
-      candidates: ranked.slice(0, top).map((r) => ({ entry: this.entries[r.j], confidence: Math.round(Math.min(0, r.score) * 100) / 100 })),
+      candidates: ranked.slice(0, top).map((r) => ({ entry: this.entries[r.j], confidence: Math.round(r.score * 100) / 100 })),
       freeText: ranked[0].free,
       angle: ranked[0].angle,
+      sure: ranked[0].score >= MIN_CONFIDENCE && ranked[0].clear >= MIN_CLEAR && (upright === null ? this.lengths[ranked[0].j] > SHORT_CODE : byBar),
     };
   }
 }

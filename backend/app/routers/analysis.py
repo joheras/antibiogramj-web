@@ -24,7 +24,7 @@ from ..config import settings
 from ..cv import processing as cvp
 from ..cv import quality
 from ..db import get_db
-from ..cv.zones import measure_zones
+from ..cv.zones import Zone, measure_zones
 from ..identify import identify_disks
 from ..models import Antibiotic, Family, Standard, Upload, User
 from ..schemas import (BreakpointOut, CircleIO, DisksOut, HaloResult, HalosIn, HalosOut, IdentifyIn,
@@ -143,6 +143,30 @@ def identify(upload_id: str, body: IdentifyIn, db: Session = Depends(get_db), us
     return IdentifyOut(results=identify_disks(db, user.id, crops, body.family_id, body.standard_id))
 
 
+def zone_results(db: Session, user: User, image, scale: float, standard: Standard, family: Family, body,
+                 isolate=None) -> list[HaloResult]:
+    """No image: nothing is measured. Measured zone and breakpoints of every disk. ``isolate`` (default ``body``): genus, species and indication."""
+    isolate = isolate or body
+    # The same antibiotic may be on several disks.
+    antibiotics = {a.id: a for a in db.scalars(select(Antibiotic).where(
+        Antibiotic.id.in_(body.antibiotic_ids), visible_antibiotics(user)))}
+    if set(antibiotics) != set(body.antibiotic_ids):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown antibiotic")
+    disks = [cvp.Circle(d.cx, d.cy, d.r) for d in body.disks]
+    zones = [Zone(d.r, False) for d in disks] if image is None else measure_zones(cvp.brightness_channel(image), disks)
+    results = []
+    for zone, antibiotic_id in zip(zones, body.antibiotic_ids):
+        candidates = breakpoint_candidates(db, standard.id, family.id, antibiotics[antibiotic_id])
+        chosen = pick_breakpoint(candidates, antibiotics[antibiotic_id].name, family.name, isolate.genus, isolate.species,
+                                 isolate.indication)
+        diameter = diameter_mm(zone.r, scale)
+        results.append(HaloResult(halo_r=round(zone.r, 2), diameter_mm=diameter, review=zone.review,
+                                  breakpoints=[BreakpointOut.model_validate(b) for b in candidates],
+                                  breakpoint_id=chosen.id if chosen else None,
+                                  category=categorise(diameter, chosen, standard)))
+    return results
+
+
 @router.post("/uploads/{upload_id}/halos", response_model=HalosOut)
 def halos(upload_id: str, body: HalosIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     if not body.disks or len(body.disks) != len(body.antibiotic_ids):
@@ -152,23 +176,5 @@ def halos(upload_id: str, body: HalosIn, db: Session = Depends(get_db), user: Us
     family = db.get(Family, body.family_id)
     if standard is None or family is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown standard or bacteria family")
-    # The same antibiotic may be on several disks.
-    antibiotics = {a.id: a for a in db.scalars(select(Antibiotic).where(
-        Antibiotic.id.in_(body.antibiotic_ids), visible_antibiotics(user)))}
-    if set(antibiotics) != set(body.antibiotic_ids):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown antibiotic")
-
     scale = px_per_mm(body.disks, body.disk_mm)
-    brightness = cvp.brightness_channel(image)
-    zones = measure_zones(brightness, [cvp.Circle(d.cx, d.cy, d.r) for d in body.disks])
-    results = []
-    for zone, antibiotic_id in zip(zones, body.antibiotic_ids):
-        candidates = breakpoint_candidates(db, standard.id, body.family_id, antibiotics[antibiotic_id])
-        chosen = pick_breakpoint(candidates, antibiotics[antibiotic_id].name, family.name, body.genus, body.species,
-                                 body.indication)
-        diameter = diameter_mm(zone.r, scale)
-        results.append(HaloResult(halo_r=round(zone.r, 2), diameter_mm=diameter, review=zone.review,
-                                  breakpoints=[BreakpointOut.model_validate(b) for b in candidates],
-                                  breakpoint_id=chosen.id if chosen else None,
-                                  category=categorise(diameter, chosen, standard)))
-    return HalosOut(px_per_mm=scale, results=results)
+    return HalosOut(px_per_mm=scale, results=zone_results(db, user, image, scale, standard, family, body))

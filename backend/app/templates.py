@@ -72,3 +72,24 @@ def learn(db: Session, user_id: int, antibiotic_id: int, disk_image: np.ndarray)
     with _lock:
         if user_id in _learned:
             _learned[user_id].append(Template(antibiotic_id, descriptors(letters)))
+
+
+def unlearn(db: Session, user_id: int, antibiotic_id: int, disk_image: np.ndarray) -> list[str]:
+    """Forget the template learned from this disk with an antibiotic that was wrong. Returns the files to delete
+    once the change is committed."""
+    if disk_image.size == 0:
+        return []
+    letters, files = keep_only_letters(disk_image), []
+    for t in db.scalars(select(LearnedTemplate).where(
+            LearnedTemplate.owner_id == user_id, LearnedTemplate.antibiotic_id == antibiotic_id)):
+        try:
+            same = np.array_equal(storage.load_image(t.path), letters)
+        except FileNotFoundError:
+            continue
+        if same:
+            files.append(t.path)
+            db.delete(t)
+    if files:
+        with _lock:
+            _learned.pop(user_id, None)
+    return files

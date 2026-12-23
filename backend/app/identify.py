@@ -1,7 +1,7 @@
 """Which antibiotic is each disk? OCR of the printed code, templates as fallback (docs/disk-reading.md).
 
 For every disk:
-1. OCR reading with confidence >= ``settings.ocr_auto_accept``: accepted (marked for review when the catalogue
+1. OCR reading with confidence >= ``settings.ocr_auto_accept`` and ``Reading.sure``: accepted (marked for review when the catalogue
    only has the antibiotic with another disk content, e.g. CTX 30 read and CTX 5 in EUCAST).
 2. Otherwise the templates (shared + learned from the user's corrections), if
    they recognise the disk; the result is marked for review.
@@ -90,7 +90,7 @@ def identify_disks(db: Session, user_id: int, crops: list[np.ndarray], family_id
         out = Identification(antibiotic_id=None, score=score, review=True, suggestions=suggestions,
                              code_read=best.entry.code if best else None, text_read=reading.free_text or None,
                              confidence=best.confidence if best else None)
-        if best and suggestions and best.confidence >= settings.ocr_auto_accept:
+        if best and suggestions and reading.sure and best.confidence >= settings.ocr_auto_accept:
             # Read well, but its breakpoints are for another disk content: the user must check it.
             out.antibiotic_id, out.source = suggestions[0].antibiotic_id, "ocr"
             out.review = suggestions[0].other_content is not None

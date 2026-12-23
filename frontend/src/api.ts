@@ -50,6 +50,8 @@ export interface Measurement {
 export interface Plate {
   id: number; antibiogram_id: number; experiment_id: number; original_filename: string; disk_mm: number; px_per_mm: number;
   created_at: string; measurements: Measurement[];
+  /** When it was last corrected (pages/EditPlatePage.tsx). */
+  edited_at?: string | null;
 }
 export interface Antibiogram {
   id: number; experiment_id: number; family: Family; genus: string; species: string; strain: string;
@@ -94,6 +96,9 @@ export interface MeasurementIn {
   antibiotic_id: number; breakpoint_id: number | null; disk: Circle; halo_r: number;
   category: string | null; microcolonies: boolean; interpretation: string; blank_disk?: boolean;
 }
+
+/** ``id``: the measurement of the plate it corrects (absent: a disk that was missing). */
+export interface MeasurementEdit extends MeasurementIn { id?: number }
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -140,7 +145,13 @@ export interface Api {
   updateAntibiogram(id: number, data: AntibiogramUpdate): Promise<void>;
   plate(id: number): Promise<Plate>;
   deletePlate(id: number): Promise<void>;
-  plateImage(id: number, annotated: boolean): Promise<string>;
+  /** ``version``: the plate's edited_at, so that the browser does not show the image it had before a correction. */
+  plateImage(id: number, annotated: boolean, version?: string | null): Promise<string>;
+  /** Zones and breakpoints for disks of a saved plate (nothing is stored). ``measure`` false: only the breakpoints,
+   *  with the disk itself as the zone. */
+  plateHalos(id: number, data: { disks: Circle[]; antibiotic_ids: number[]; measure?: boolean }): Promise<{ px_per_mm: number; results: HaloResult[] }>;
+  /** Corrects a saved plate. A null breakpoint means none; a null category, the automatic one. */
+  updatePlate(id: number, data: { disk_mm: number; measurements: MeasurementEdit[] }): Promise<Plate>;
   exportExperiment(id: number, name: string): Promise<Download>;
   /** Copy of the experiment with the measured diameters categorised with another standard (the original is kept). */
   reinterpretExperiment(id: number, data: { standard_id: number; name: string | null }): Promise<ExperimentSummary>;

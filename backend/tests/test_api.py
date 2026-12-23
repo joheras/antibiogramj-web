@@ -277,6 +277,69 @@ def test_full_analysis_flow(alice, bob):
     assert alice.delete(f"/api/experiments/{copy2['id']}").status_code == 204
     assert alice.get(f"/api/plates/{cplate['id']}/image").status_code == 200
 
+    # Correcting a saved plate
+    ms = plate["measurements"]
+    by = {m["antibiotic"]["name"]: m for m in ms}
+    def edit(m, **changes):
+        return {"id": m["id"], "antibiotic_id": m["antibiotic"]["id"], "breakpoint_id": m["breakpoint"] and m["breakpoint"]["id"],
+                "disk": {"cx": m["disk_cx"], "cy": m["disk_cy"], "r": m["disk_r"]}, "halo_r": m["halo_r"], "category": m["category"],
+                "microcolonies": m["microcolonies"], "interpretation": m["interpretation"], **changes}
+    url = f"/api/plates/{plate['id']}"
+    same = {"disk_mm": 6, "measurements": [edit(m) for m in ms]}
+    assert bob.put(url, json=same).status_code == 404 and bob.post(f"{url}/halos", json={
+        "disks": disks, "antibiotic_ids": ids}).status_code == 404
+    r = alice.put(url, json=same)
+    assert r.status_code == 200, r.text
+    assert r.json()["measurements"] == ms and r.json()["edited_at"] and plate["edited_at"] is None  # nothing else changed
+    # Zones and breakpoints of the saved image: the same as in the wizard
+    again = alice.post(f"{url}/halos", json={"disks": disks, "antibiotic_ids": ids}).json()
+    assert [h["halo_r"] for h in again["results"]] == [h["halo_r"] for h in halos["results"]]
+    [quick] = alice.post(f"{url}/halos", json={"disks": disks[:1], "antibiotic_ids": ids[:1], "measure": False}).json()["results"]
+    assert quick["breakpoints"] == again["results"][0]["breakpoints"] and quick["halo_r"] == round(disks[0]["r"], 2)
+    # Another antibiotic (the wrong code is forgotten and the right one learned), a zone, a disk less and another added
+    wrong, zone, gone = by["Erythromycin" if "Erythromycin" in by else "Tetracycline"], by["Cefoxitin"], by["Ampicillin"]
+    gentamicin = next(a["id"] for a in antibiotics.values() if a["name"] == "Gentamicin" and a["disk_content"] == "10")
+    [g] = alice.post(f"{url}/halos", json={"disks": [disks[0]], "antibiotic_ids": [gentamicin]}).json()["results"]
+    def learned(antibiotic_id):
+        from app.db import SessionLocal
+        from app.models import LearnedTemplate
+        with SessionLocal() as db:
+            return db.query(LearnedTemplate).filter_by(antibiotic_id=antibiotic_id).count()
+    old_id = wrong["antibiotic"]["id"]
+    n_old, n_new = learned(old_id), learned(gentamicin)
+    changed = [edit(m) for m in ms if m not in (wrong, zone, gone)] + [
+        edit(wrong, antibiotic_id=gentamicin, breakpoint_id=g["breakpoint_id"], category=None),
+        edit(zone, halo_r=zone["halo_r"] / 2, category=None),
+        {"antibiotic_id": gone["antibiotic"]["id"], "breakpoint_id": gone["breakpoint"]["id"], "halo_r": gone["halo_r"],
+         "disk": {"cx": gone["disk_cx"], "cy": gone["disk_cy"], "r": gone["disk_r"]}}]
+    r = alice.put(url, json={"disk_mm": 6, "measurements": changed})
+    assert r.status_code == 200, r.text
+    after = {m["antibiotic"]["name"]: m for m in r.json()["measurements"]}
+    assert set(after) == set(by) - {wrong["antibiotic"]["name"]} | {"Gentamicin"}
+    assert after["Gentamicin"]["id"] == wrong["id"] and after["Gentamicin"]["category"] == "Resistant"
+    assert after["Cefoxitin"]["category"] == "Resistant" and zone["category"] == "Susceptible"
+    assert after["Ampicillin"]["id"] != gone["id"] and after["Ampicillin"]["category"] == "Resistant"  # no longer set by hand
+    assert after["Cefotaxime"] == by["Cefotaxime"]
+    r = alice.put(url, json={"disk_mm": 6, "measurements": [edit(m) for m in after.values() if m["antibiotic"]["name"] != "Ceftazidime"]})
+    assert len(r.json()["measurements"]) == 6 and learned(by["Ceftazidime"]["antibiotic"]["id"]) == 0  # removed: its code too
+    after.pop("Ceftazidime")
+    assert (learned(old_id), learned(gentamicin)) == (n_old - 1, n_new + 1)
+    # The disk diameter changes the scale of the whole plate
+    r = alice.put(url, json={"disk_mm": 6.6, "measurements": [edit(m, category=None) for m in after.values()]})
+    bigger = {m["antibiotic"]["name"]: m for m in r.json()["measurements"]}
+    assert abs(r.json()["px_per_mm"] / plate["px_per_mm"] - 6 / 6.6) < 1e-6
+    assert abs(bigger["Cefotaxime"]["diameter_mm"] / by["Cefotaxime"]["diameter_mm"] - 1.1) < 0.02
+    assert alice.get(f"{url}/image?annotated=true").status_code == 200
+    # Refused: another plate's measurement, a repeated one, a breakpoint of another antibiotic, no disks
+    m0 = edit(bigger["Cefotaxime"])
+    for bad in ([edit(cplate["measurements"][0])], [m0, m0], [{**m0, "breakpoint_id": after["Cefoxitin"]["breakpoint"]["id"]}], []):
+        assert alice.put(url, json={"disk_mm": 6, "measurements": bad}).status_code == 422
+    # A reinterpretation keeps the first interpretation only of what did not change
+    r = alice.put(f"/api/plates/{cplate['id']}", json={"disk_mm": 6, "measurements": [
+        edit(m, **({"halo_r": m["halo_r"] * 1.2, "category": None} if m["antibiotic"]["name"] == "Cefoxitin" else {})) for m in cplate["measurements"]]})
+    kept = {m["antibiotic"]["name"]: m["original_category"] for m in r.json()["measurements"]}
+    assert kept.pop("Cefoxitin") is None and None not in kept.values()
+
     # Learned templates for Alice only
     from app.db import SessionLocal
     from app.models import LearnedTemplate
@@ -377,11 +440,13 @@ def test_add_missing_columns():
     assert {"supplementary_tests", "qc_strain", "indication"} <= {c["name"] for c in inspect(engine).get_columns("antibiograms")}
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE standards (id INTEGER PRIMARY KEY)"))
+        conn.execute(text("CREATE TABLE plates (id INTEGER PRIMARY KEY)"))
         conn.execute(text("CREATE TABLE measurements (id INTEGER PRIMARY KEY, category VARCHAR(45))"))
         conn.execute(text("INSERT INTO measurements (id, category) VALUES (1, 'Resistant')"))
     add_missing_columns(engine)
     assert {"original_standard_id", "original_category", "original_overridden"} <= {
         c["name"] for c in inspect(engine).get_columns("measurements")}
+    assert "edited_at" in {c["name"] for c in inspect(engine).get_columns("plates")}
     with engine.connect() as conn:
         assert conn.execute(text("SELECT supplementary_tests FROM antibiograms")).scalar() is None
         assert conn.execute(text("SELECT qc_strain FROM antibiograms")).scalar() == ""

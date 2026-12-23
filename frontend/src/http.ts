@@ -47,7 +47,9 @@ export const httpApi: Api = {
   reinterpretExperiment: (id, data) => request("POST", `/api/experiments/${id}/reinterpret`, data),
   plate: (id) => request("GET", `/api/plates/${id}`),
   deletePlate: (id) => request("DELETE", `/api/plates/${id}`),
-  plateImage: async (id, annotated) => `/api/plates/${id}/image?annotated=${annotated}`,
+  plateImage: async (id, annotated, version) => `/api/plates/${id}/image?annotated=${annotated}${version ? `&v=${encodeURIComponent(version)}` : ""}`,
+  plateHalos: (id, data) => request("POST", `/api/plates/${id}/halos`, data),
+  updatePlate: (id, data) => request("PUT", `/api/plates/${id}`, data),
   // Built in the browser so that it includes the expert system (/api/experiments/{id}/export.xlsx has no rules).
   exportExperiment: async (id, name) => experimentWorkbook(await request<ExperimentDetail>("GET", `/api/experiments/${id}`), name,
     await request<Standard[]>("GET", "/api/catalog/standards"), await request<CustomAntibiotic[]>("GET", "/api/custom-antibiotics"),

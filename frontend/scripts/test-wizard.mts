@@ -1,6 +1,8 @@
 // Checks what the wizard keeps when going back and forward (src/wizardState.ts).
 //   node --experimental-strip-types --no-warnings scripts/test-wizard.mts
 import assert from "node:assert/strict";
+import type { Breakpoint, Plate } from "../src/api.ts";
+import { editedMeasurements, editRows, editScale, recategorised, withAntibiotic } from "../src/plateEdit.ts";
 import { choicesOf, keepChoices, keepReadings, lastDiskNumber, usableDraft, withOrganism, type Disk, type Reading } from "../src/wizardState.ts";
 
 const disk = (id: string, cx: number, r = 10): Disk => ({ id, cx, cy: 50, r });
@@ -57,4 +59,23 @@ const draft = { step: 4, target: 5 as "new" | number, antibioticIds: [1, 2] as (
 assert.deepEqual(usableDraft(draft, [5], () => true), draft);
 assert.deepEqual(usableDraft(draft, [6], () => true), { ...draft, target: "new", step: 0 }, "its antibiogram was deleted");
 assert.deepEqual(usableDraft({ ...draft, target: "new" }, [], (id) => id !== 2), { step: 3, target: "new", antibioticIds: [1, null] }, "its antibiotic was deleted");
+
+// Correcting a saved plate (src/plateEdit.ts).
+{
+  const std = { susceptible_op: ">=", resistant_op: "<" };
+  const b = (id: number, s: number, r: number) => ({ id, case: "", susceptible: s, resistant: r, available: true, custom: false, standard_id: 1, comments: "" }) as unknown as Breakpoint;
+  const m = (id: number, diameter_mm: number, category: string, breakpoint: Breakpoint | null) => ({ id, antibiotic: { id: id * 10 }, breakpoint, standard_id: 1,
+    disk_cx: id, disk_cy: 2, disk_r: 30, halo_r: diameter_mm * 5, diameter_mm, category, microcolonies: id === 1, interpretation: `n${id}`, blank_disk: id === 2 });
+  const plate = { px_per_mm: 10, disk_mm: 6, measurements: [m(1, 20, "Susceptible", b(1, 18, 15)), m(2, 20, "Resistant", b(2, 18, 15)),
+    m(3, 17.6, "Intermediate", b(3, 18, 15)), m(4, 20, "Susceptible", b(4, 18, 15)), m(5, 20, "Not available", null)] } as unknown as Plate;
+  const rows = editRows(plate, plate.measurements.map((x) => (x.breakpoint && x.id !== 4 ? [x.breakpoint] : [])), std);
+  assert.deepEqual(rows.map((r) => r.reading.categoryOverride), [null, "Resistant", null, null, null], "only what was set by hand stays by hand");
+  assert.deepEqual(recategorised(plate, rows, std).map((x) => x.id), [3, 4], "saved without rounding; its breakpoint no longer exists");
+  assert.deepEqual(editedMeasurements(rows)[1], { id: 2, antibiotic_id: 20, breakpoint_id: 2, disk: { cx: 2, cy: 2, r: 30 }, halo_r: 100,
+    category: "Resistant", microcolonies: false, interpretation: "n2", blank_disk: true });
+  const other = withAntibiotic(rows[1], 77, [b(9, 25, 22)], 9);
+  assert.deepEqual([other.antibiotic_id, other.reading.halo_r, other.reading.breakpoint_id, other.reading.categoryOverride], [77, 100, 9, null]);
+  assert.equal(editScale(plate, 6), 10);
+  assert.ok(Math.abs(editScale(plate, 6.4) - 9.375) < 1e-9);
+}
 console.log("wizard state: ok");

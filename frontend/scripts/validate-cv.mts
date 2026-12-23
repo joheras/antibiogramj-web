@@ -85,8 +85,8 @@ for (const [i, d] of disks.slice(0, ref.ocr.length).entries()) {
   const codes = r.candidates.map((x) => `${lexicon[x.entry].letters} ${lexicon[x.entry].content}`);
   if (codes[0] !== want.codes[0]) failures.push(`disk ${i} OCR: ${codes.join(", ")} vs ${want.codes.join(", ")}`);
   near(r.candidates[0]?.confidence ?? -99, want.confidence[0], 0.1, `disk ${i} OCR confidence`);
-  // Auto-acceptance (confidence >= -2) must not change between the two versions.
-  if ((r.candidates[0]?.confidence ?? -99) >= -2 !== want.confidence[0] >= -2) failures.push(`disk ${i} OCR acceptance differs`);
+  // Auto-acceptance must not change between the two versions.
+  if (r.sure !== want.sure) failures.push(`disk ${i} OCR acceptance differs`);
 }
 const msPerDisk = Math.round(ms / Math.min(disks.length, ref.ocr.length));
 

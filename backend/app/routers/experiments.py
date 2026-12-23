@@ -12,13 +12,13 @@ from ..auth import current_user
 from ..cv import processing as cvp
 from ..db import get_db
 from ..excel import experiment_workbook
-from ..models import Antibiogram, Antibiotic, Breakpoint, Experiment, Family, Measurement, Plate, Standard, User
-from ..schemas import (AntibiogramUpdate, ExperimentDetail, ExperimentIn, ExperimentOut, ExperimentSummary, PlateIn,
-                       PlateOut, ReinterpretIn)
+from ..models import Antibiogram, Antibiotic, Breakpoint, Experiment, Family, Measurement, Plate, Standard, User, utcnow
+from ..schemas import (AntibiogramUpdate, ExperimentDetail, ExperimentIn, ExperimentOut, ExperimentSummary, HalosOut, PlateIn,
+                       PlateOut, PlateUpdate, PlateZonesIn, ReinterpretIn)
 from ..species import pick_breakpoint
 from ..standards import CATEGORIES, breakpoint_candidates, categorise, changed_case, set_by_hand
-from ..templates import learn
-from .analysis import diameter_mm, get_upload, px_per_mm
+from ..templates import learn, unlearn
+from .analysis import diameter_mm, get_upload, px_per_mm, zone_results
 from .custom import visible_antibiotics
 
 router = APIRouter(prefix="/api", tags=["experiments"])
@@ -311,6 +311,88 @@ def create_plate(body: PlateIn, db: Session = Depends(get_db), user: User = Depe
 @router.get("/plates/{plate_id}", response_model=PlateOut)
 def get_plate(plate_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     return _plate(db, user, plate_id)
+
+
+@router.post("/plates/{plate_id}/halos", response_model=HalosOut)
+def plate_halos(plate_id: int, body: PlateZonesIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Zones and breakpoints of disks of a saved plate, to correct it. Nothing is stored."""
+    plate = _plate(db, user, plate_id)
+    if len(body.disks) != len(body.antibiotic_ids):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "One antibiotic is required for every disk")
+    a = plate.antibiogram
+    return HalosOut(px_per_mm=plate.px_per_mm, results=zone_results(
+        db, user, storage.load_image(plate.image_path) if body.measure else None, plate.px_per_mm, a.experiment.standard, a.family, body, a))
+
+
+@router.put("/plates/{plate_id}", response_model=PlateOut)
+def update_plate(plate_id: int, body: PlateUpdate, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Correct a saved plate: antibiotics, zones, categories, disks added or removed, and the disk diameter.
+
+    The scale only changes with the disk diameter. A null breakpoint means none (it is not chosen here). The first
+    interpretation kept by a reinterpretation is dropped if the antibiotic or the diameter changes: it was for others.
+    """
+    plate = _plate(db, user, plate_id)
+    antibiogram, before = plate.antibiogram, {m.id: m for m in plate.measurements}
+    standard = antibiogram.experiment.standard
+    given = [m.id for m in body.measurements if m.id is not None]
+    if len(set(given)) != len(given) or not set(given) <= set(before):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown measurement: the plate was changed elsewhere, reload the page")
+    ids = {m.antibiotic_id for m in body.measurements}
+    antibiotics = {a.id: a for a in db.scalars(select(Antibiotic).where(Antibiotic.id.in_(ids), visible_antibiotics(user)))}
+    if len(antibiotics) != len(ids):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown antibiotic")
+
+    image = storage.load_image(plate.image_path)
+    if body.disk_mm != plate.disk_mm:
+        plate.px_per_mm *= plate.disk_mm / body.disk_mm
+        plate.disk_mm = body.disk_mm
+    scale = plate.px_per_mm
+    annotations, unused = [], [plate.annotated_path]
+    for m in body.measurements:
+        candidates = breakpoint_candidates(db, standard.id, antibiogram.family_id, antibiotics[m.antibiotic_id])
+        breakpoint = next((b for b in candidates if b.id == m.breakpoint_id), None)
+        if breakpoint is None and m.breakpoint_id is not None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Breakpoint does not apply")
+        old = before.pop(m.id) if m.id is not None else None
+        diameter = diameter_mm(m.halo_r, scale)
+        disk = cvp.Circle(m.disk.cx, m.disk.cy, m.disk.r)
+        category = m.category if m.category in CATEGORIES else categorise(diameter, breakpoint, standard)
+        if old is None or old.antibiotic_id != m.antibiotic_id or bool(old.blank_disk) != m.blank_disk:
+            crop = cvp.disk_crop(image, disk)
+            if old is not None and not old.blank_disk:
+                unused += unlearn(db, user.id, old.antibiotic_id, cvp.disk_crop(image, cvp.Circle(old.disk_cx, old.disk_cy, old.disk_r)))
+            if not m.blank_disk:
+                learn(db, user.id, m.antibiotic_id, crop)
+        row = old or Measurement(plate_id=plate.id)
+        if old is not None:
+            if old.antibiotic_id != m.antibiotic_id or old.diameter_mm != diameter:
+                row.original_standard_id = row.original_category = row.original_overridden = None
+            if old.antibiotic_id != m.antibiotic_id or old.breakpoint_id != m.breakpoint_id:
+                row.previous_case = None  # chosen now by the user
+        row.antibiotic_id, row.standard_id = m.antibiotic_id, standard.id
+        row.breakpoint_id = breakpoint.id if breakpoint else None
+        row.disk_cx, row.disk_cy, row.disk_r, row.halo_r = disk.cx, disk.cy, disk.r, m.halo_r
+        row.diameter_mm, row.category, row.microcolonies = diameter, category, m.microcolonies
+        row.interpretation, row.blank_disk = m.interpretation, m.blank_disk
+        db.add(row)
+        annotations.append({
+            "disk": disk, "halo_r": m.halo_r, "code": antibiotics[m.antibiotic_id].code, "category": category,
+            "s_r": breakpoint.susceptible * scale / 2 if breakpoint and breakpoint.susceptible else None,
+            "r_r": breakpoint.resistant * scale / 2 if breakpoint and breakpoint.resistant else None,
+        })
+    for removed in before.values():
+        if not removed.blank_disk:
+            unused += unlearn(db, user.id, removed.antibiotic_id,
+                              cvp.disk_crop(image, cvp.Circle(removed.disk_cx, removed.disk_cy, removed.disk_r)))
+        db.delete(removed)
+    plate.edited_at = utcnow()
+    plate.annotated_path = storage.new_rel_path(f"plates/{user.id}", ".jpg")
+    storage.save_image(cvp.render_annotations(image, annotations), plate.annotated_path)
+    db.commit()
+    for rel in unused:
+        storage.delete(rel)
+    db.refresh(plate)
+    return plate
 
 
 @router.get("/plates/{plate_id}/image")

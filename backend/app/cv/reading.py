@@ -9,15 +9,19 @@ on the disk.
    (min of G and B, so red print counts as ink), after flat-fielding.
 2. ``text_mask``: ink without specks, the orientation bar and dirt far from
    the centre. Its number of components estimates the number of characters.
-3. Orientations every ``step`` degrees (stopping early at a near-perfect
-   reading), then +-step/3 around the best one. In each, the text block is
-   cut as one line and as two lines.
+3. Orientation: many disks have a bar under the code (``upright_angle``),
+   and only the angles around it are read: upside down, "CIP 5" looks like
+   "S 10". Without a bar, every ``step`` degrees (stopping early at a
+   near-perfect reading). Then +-step/3 around the best one. In each, the
+   text block is cut as one line and as two lines.
 4. The recogniser gives per-time-step character probabilities (CTC).
 5. Lexicon decoding: ``log P(code | image)`` of every lexicon entry with the
    CTC forward algorithm, minus the likelihood of the free (greedy) reading
-   of the same crop, plus a length prior. The best (orientation, entry) wins
-   and its score is the confidence: 0 for a perfect reading, the lower the
-   less certain (>= -2 was always right in the study).
+   of the same crop, plus a length prior. The score is the confidence: 0 for a
+   perfect reading, the lower the less certain. It only says that the code
+   explains the reading better than other texts, so the (orientation, entry)
+   that wins is the best sum of the confidence and the clarity of the text
+   (the likelihood of the free reading), and ``Reading.sure`` needs both.
 
 The same steps run in the browser (frontend/src/browser/ocr.ts).
 """
@@ -37,7 +41,13 @@ from .codes import Entry
 SIZE = 400                 # disks are resampled to SIZE x SIZE pixels
 LINE_HEIGHT = 48           # recogniser input height
 LENGTH_WEIGHT = 1.0
-STOP_AT = -0.5             # stop the coarse orientation sweep at a reading this good (same accuracy, faster)
+STOP_AT = -0.5             # stop the coarse orientation sweep at a reading this good...
+STOP_CLEAR = -1.0          # ...if the text itself is this clear (log-likelihood of the free reading)
+MIN_CONFIDENCE = -2.0      # a reading is sure from this confidence (settings.ocr_auto_accept)...
+MIN_CLEAR = -3.0           # ...and this clear
+SHORT_CODE = 2             # without a bar, codes this short (W 5, P 1) are often a piece of a longer one
+BAR_LENGTH = 70            # shortest bar under the code, in pixels of the resampled disk
+BAR_STEPS = (-20, 0, 20)   # angles read around the upright position given by the bar
 GLYPH_FRACTION = 0.2       # ink components smaller than this fraction of the largest are fragments, not glyphs
 ALLOWED = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
 
@@ -173,6 +183,30 @@ def text_mask(binary: np.ndarray, max_dist: float = 0.36) -> np.ndarray:
     return np.where(keep[labels], 255, 0).astype(np.uint8)
 
 
+def upright_angle(binary: np.ndarray, mask: np.ndarray) -> float | None:
+    """Rotation that puts the bar printed under the code below it; None without exactly one bar."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) < 20:
+        return None
+    mx, my = float(xs.mean()), float(ys.mean())
+    n, labels, stats, _ = cv2.connectedComponentsWithStats((binary < 128).astype(np.uint8))
+    found = []
+    for i in range(1, n):
+        if stats[i, cv2.CC_STAT_AREA] < SIZE * SIZE * 0.0005:
+            continue
+        cnts, _ = cv2.findContours((labels == i).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        (cx, cy), (rw, rh), angle = cv2.minAreaRect(cnts[0])
+        length, x, y = max(rw, rh), cx - mx, cy - my
+        if length < BAR_LENGTH or length / max(1.0, min(rw, rh)) <= 3.5 or math.hypot(x, y) < SIZE * 0.1:
+            continue
+        along = angle if rw >= rh else angle + 90
+        # Under the text: perpendicular to the line from the text to the bar.
+        if abs((math.degrees(math.atan2(y, x)) - along + 90) % 180 - 90) < 60:
+            continue
+        found.append(math.degrees(math.atan2(-x, y)))
+    return round(found[0] / 5) * 5 % 360 if len(found) == 1 else None
+
+
 def _rotate(im: np.ndarray, angle: float, border: int) -> np.ndarray:
     m = cv2.getRotationMatrix2D((SIZE / 2, SIZE / 2), angle, 1.0)
     return cv2.warpAffine(im, m, (SIZE, SIZE), flags=cv2.INTER_LINEAR, borderValue=border)
@@ -212,6 +246,7 @@ class Reading:
     candidates: list[Candidate] = field(default_factory=list)   # best first, one per antibiotic name
     free_text: str = ""                                         # unconstrained reading of the best orientation
     angle: float = 0.0
+    sure: bool = False                                          # clear enough to accept it without a review
 
     @property
     def best(self) -> Candidate | None:
@@ -234,18 +269,20 @@ class DiskReader:
         entries, labels, lengths = self._prepare(lexicon)
         if disk_bgr.size == 0 or not entries:
             return Reading()
-        mask = text_mask(robust_binary(disk_bgr))
+        binary = robust_binary(disk_bgr)
+        mask = text_mask(binary)
         gray = flat_gray(disk_bgr)
         # Length prior: the code should explain the glyphs seen (blur can merge or split some).
         areas = cv2.connectedComponentsWithStats(mask)[2][1:, cv2.CC_STAT_AREA]
         n_glyphs = int((areas >= GLYPH_FRACTION * areas.max()).sum()) if len(areas) else 0
         prior = -LENGTH_WEIGHT * np.maximum(0, np.abs(lengths - n_glyphs) - 1)
-        best: dict[str, tuple[float, int, float, str]] = {}   # name -> (score, entry, angle, free text)
+        best: dict[str, tuple[float, float, int, float, str, float]] = {}
+        # name -> (rank, score, entry, angle, free text, clear); rank = score + clear
 
-        def evaluate(angle: float) -> float:
+        def evaluate(angle: float) -> tuple[float, float, float]:
             m_rot = _rotate(mask, angle, 0) > 127
             g_rot = _rotate(gray, angle, 255)
-            here = -np.inf
+            here = (-np.inf, -np.inf, -np.inf)
             for lines in layouts(m_rot, g_rot):
                 logits = self.rec.logits(lines)
                 seq = np.concatenate(logits, 0)
@@ -256,24 +293,36 @@ class DiskReader:
                 scores = ctc_batch(seq, labels) - ref + prior
                 for j in np.argsort(-scores)[:5]:
                     name = entries[j].name
-                    if name not in best or scores[j] > best[name][0]:
-                        best[name] = (float(scores[j]), int(j), angle, free)
-                here = max(here, float(scores.max()))
+                    score = min(0.0, float(scores[j]))
+                    if name not in best or score + ref > best[name][0]:
+                        best[name] = (score + ref, score, int(j), angle, free, ref)
+                score = min(0.0, float(scores.max()))
+                here = max(here, (score + ref, score, ref))
             return here
 
-        coarse: dict[int, float] = {}
-        for a in range(0, 360, step):
-            coarse[a] = evaluate(float(a))
-            if coarse[a] >= STOP_AT:   # a (nearly) perfect reading: no need to try the other orientations
-                break
-        a0 = max(coarse, key=coarse.__getitem__)
-        for d in (-step / 3, step / 3):
-            evaluate(float((a0 + d) % 360))
+        def sweep(angles: list[float]) -> None:
+            coarse: dict[float, float] = {}
+            for a in angles:
+                coarse[a], score, clear = evaluate(float(a))
+                if score >= STOP_AT and clear >= STOP_CLEAR:   # no need to try the other orientations
+                    break
+            a0 = max(coarse, key=coarse.__getitem__)
+            for d in (-step / 3, step / 3):
+                evaluate(float((a0 + d) % 360))
+
+        upright = upright_angle(binary, mask)
+        if upright is not None:
+            sweep([(upright + d) % 360 for d in BAR_STEPS])
+        by_bar = bool(best) and max(b[1] for b in best.values()) >= MIN_CONFIDENCE
+        if not by_bar:   # no bar, or nothing read by it (then the other orientations are only suggestions)
+            sweep(list(range(0, 360, step)))
         if not best:
             return Reading()
         ranked = sorted(best.values(), key=lambda t: -t[0])
-        return Reading([Candidate(entries[j], round(min(0.0, s), 2)) for s, j, _, _ in ranked[:top]],
-                       ranked[0][3], ranked[0][2])
+        _, score, j, angle, free, clear = ranked[0]
+        sure = score >= MIN_CONFIDENCE and clear >= MIN_CLEAR and (
+            by_bar if upright is not None else len(entries[j].text) > SHORT_CODE)
+        return Reading([Candidate(entries[j], round(s, 2)) for _, s, j, *_ in ranked[:top]], free, angle, sure)
 
 
 _readers: dict[Path, DiskReader | None] = {}

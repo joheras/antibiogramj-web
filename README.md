@@ -50,6 +50,11 @@ Restore and Google Drive).
 * **Rotation** (step 2, Pre-processing): *Rotate left / Rotate right* turn the photo by 90° without loss
   (`POST /api/analysis/uploads/{id}/rotate` in the server, `rotateQuarter` in `src/browser/cv.ts`, checked against
   `cv2.rotate` by `validate:cv`); the circles already placed turn with it.
+* **Correcting a saved plate** (*Edit plate*, `EditPlatePage.tsx`; `PUT /api/plates/{id}`): antibiotics, zones, breakpoints,
+  categories, disks moved, added or removed, and the disk diameter, on the saved image. The annotated image is drawn
+  again, a code learned with the wrong antibiotic is forgotten, and the plate keeps the date of the last correction
+  (`edited_at`), not the previous values. In a reinterpreted copy, the original category is dropped for the disks whose
+  antibiotic or diameter changes.
 * **Several plates in one photo**: *Save and analyse another plate of this photo* saves the plate and goes back to
   step 2 with the same photo and rotation; the plates already saved are drawn dashed and the crop circle is placed
   on another plate. Each plate is saved as its own record.
@@ -245,10 +250,13 @@ Deliberate differences:
 
 **Reading the disk codes.** The code printed on each disk (`AK 30`, `CIP 5`...) is read with PaddleOCR's PP-OCRv3
 text recogniser (`backend/seed/models/ppocr_rec.onnx`, 4.6 MB) and decoded against a lexicon: the catalogue codes
-plus other manufacturers' codes and printed contents (`backend/seed/disk_codes.json`). A reading with confidence
-≥ −2 is accepted ("auto"); otherwise the templates are used and the disk is marked "check", with the OCR's three
-best codes as one-click suggestions. On the sample plates the OCR reads 24 of 28 distinct disks (57/66 photos),
-every auto-accepted reading is right, and with the templates as fallback 27/28 are right. The study, the
+plus other manufacturers' codes and printed contents (`backend/seed/disk_codes.json`). The bar
+printed under the code by some manufacturers tells which way is up; without it every orientation is tried. A reading
+is accepted ("auto") when its confidence is ≥ −2, the text itself is clear, and it is not a two-character code (`W 5`)
+on a disk without a bar; otherwise the templates are used and the disk is marked "check", with the OCR's three best
+codes as one-click suggestions. On 121 disks of phone photos, each read in four orientations, no wrong code was
+accepted (24 of 484 readings before December 2026, e.g. an upside-down `CIP 5` as `S 10`); on 320 disks of low-resolution
+scans not used to choose the rule, 3 were. Always check the codes. The study, the
 alternatives and the numbers are in [docs/disk-reading.md](docs/disk-reading.md); prototypes in
 `research/disk_reading/`.
 

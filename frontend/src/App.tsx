@@ -8,6 +8,7 @@ import AuthPage from "./pages/AuthPage";
 import ExperimentsPage from "./pages/ExperimentsPage";
 import ExperimentPage from "./pages/ExperimentPage";
 import HelpPage from "./pages/HelpPage";
+import EditPlatePage from "./pages/EditPlatePage";
 import PlatePage from "./pages/PlatePage";
 import AntibioticsPage from "./pages/AntibioticsPage";
 import WizardPage from "./pages/WizardPage";
@@ -94,6 +95,7 @@ export default function App() {
           <Route path="/experiments/:id" element={<ExperimentPage />} />
           <Route path="/experiments/:id/add-plate" element={<WizardPage />} />
           <Route path="/plates/:id" element={<PlatePage />} />
+          <Route path="/plates/:id/edit" element={<EditPlatePage />} />
           <Route path="/antibiotics" element={<AntibioticsPage />} />
           <Route path="/help" element={<HelpPage />} />
           {MODE === "browser" && <Route path="/capture" element={<CapturePage />} />}

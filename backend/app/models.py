@@ -160,6 +160,7 @@ class Plate(Base):
     disk_mm: Mapped[float] = mapped_column(Float, default=6.0)
     px_per_mm: Mapped[float] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # last correction
 
     antibiogram: Mapped[Antibiogram] = relationship(back_populates="plates")
 

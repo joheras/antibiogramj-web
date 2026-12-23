@@ -662,13 +662,21 @@ function OrganismFields({ genus, species, indication, needed, onApply }: {
   );
 }
 
-function HaloStep({ isolate, undecided, setOrganism, genus, species, src, width, height, disks, antibioticIds, readings, setReadings, pxPerMm, diskMm, exp, target, qcId, selected, setSelected, onBack, onSave, onSaveAnother, busy }: {
+/** Review of the zones, also used to correct a saved plate (EditPlatePage.tsx), which adds its own tools. */
+export function HaloStep({ isolate, undecided, setOrganism, genus, species, src, width, height, disks, antibioticIds, readings, setReadings, pxPerMm, diskMm, exp, target, qcId, selected, setSelected, onBack, onSave, onSaveAnother, busy,
+  locked = busy, backLabel = "Back", saveLabel = "Save plate", plateTools, diskTools, onMoveDisk, onAddDisk }: {
   isolate: Isolate; undecided: (r: Reading) => boolean;
   setOrganism: ((genus: string, species: string, indication: string) => void) | null; genus: string; species: string;
   src: string; width: number; height: number; disks: Disk[]; antibioticIds: number[]; readings: Reading[];
   setReadings: React.Dispatch<React.SetStateAction<Reading[]>>; pxPerMm: number; diskMm: number; exp: ExperimentDetail;
   target: "new" | number; qcId: string; selected: string | null; setSelected: (id: string | null) => void; onBack: () => void; onSave: () => void;
-  onSaveAnother: () => void; busy: boolean;
+  onSaveAnother?: () => void; busy: boolean;
+  /** Something is running: "Back" is disabled (``busy`` disables saving). */
+  locked?: boolean; backLabel?: string; saveLabel?: string; plateTools?: React.ReactNode; diskTools?: React.ReactNode;
+  /** When given, the selected disk can be dragged. */
+  onMoveDisk?: (id: string, c: Circle) => void;
+  /** When given, a click on the image adds a disk there. */
+  onAddDisk?: (x: number, y: number) => void;
 }) {
   const { catalog } = useSession();
   const qc = qcStrain(target === "new" ? qcId : exp.antibiograms.find((a) => a.id === target)?.qc_strain);
@@ -694,7 +702,7 @@ function HaloStep({ isolate, undecided, setOrganism, genus, species, src, width,
     circles.push({
       id: d.id, cx: d.cx, cy: d.cy, r: d.r, color: r.checked ? "#2ecc71" : COLORS.disk,
       label: `${r.checked ? "✓ " : ""}${catalog.antibioticById.get(antibioticIds[i])?.code ?? ""}`,
-      fill: "rgba(255,255,255,0.01)",
+      fill: "rgba(255,255,255,0.01)", edit: isSel && onMoveDisk ? "move" : undefined,
     });
   });
 
@@ -715,12 +723,17 @@ function HaloStep({ isolate, undecided, setOrganism, genus, species, src, width,
             const d = disks.find((x) => x.id === id || `h${x.id}` === id);
             if (d) setSelected(d.id);
           }}
-          onChange={(id, c) => { if (id === `h${disk.id}`) update({ review: false, halo_r: Math.max(disk.r, c.r) }); }}
+          onChange={(id, c) => {
+            if (id === `h${disk.id}`) update({ review: false, halo_r: Math.max(disk.r, c.r) });
+            else if (id === disk.id) onMoveDisk?.(id, c);
+          }}
+          onBackgroundClick={onAddDisk} cursor={onAddDisk ? "crosshair" : undefined}
         />
         <Legend />
       </div>
       <aside className="panel">
         <h2>Inhibition zones</h2>
+        {plateTools}
         {setOrganism && <OrganismFields key={`${genus}|${species}|${isolate.indication}`} genus={genus} species={species} indication={isolate.indication ?? ""} needed={readings.some(undecided)} onApply={setOrganism} />}
         <div className="halo-list">
           {disks.map((d, i) => (
@@ -741,6 +754,7 @@ function HaloStep({ isolate, undecided, setOrganism, genus, species, src, width,
 
         <div className="detail">
           <h3>{catalog.antibioticById.get(antibioticIds[idx])?.name} {catalog.antibioticById.get(antibioticIds[idx])?.disk_content}</h3>
+          {diskTools}
           {(reading.breakpoints.length > 1 || (reading.breakpoints.length === 1 && (status(reading.breakpoints[0]) !== "yes" || otherIndication(reading.breakpoints[0])))) && (
             <label>Breakpoint
               <select value={reading.breakpoint_id ?? ""} onChange={(e) => update({ breakpoint_id: Number(e.target.value) })}>
@@ -800,11 +814,11 @@ function HaloStep({ isolate, undecided, setOrganism, genus, species, src, width,
           }}>{reading.checked ? "Checked ✓" : reading.review ? "Confirm this zone" : "Mark as checked"}</button>
         </div>
 
-        <button onClick={onSaveAnother} disabled={busy} title="Saves this plate and goes back to the first step with the same photo">
+        {onSaveAnother && <button onClick={onSaveAnother} disabled={busy} title="Saves this plate and goes back to the first step with the same photo">
           Save and analyse another plate of this photo
-        </button>
+        </button>}
         <div className="nav">
-          <button onClick={onBack} disabled={busy}>Back</button>
+          <button onClick={onBack} disabled={locked}>{backLabel}</button>
           <span className="nav-info">
             <span className="nav-wide muted small">{readings.filter((r) => r.checked).length}/{readings.length} checked</span>
             <span className="nav-narrow">
@@ -812,7 +826,7 @@ function HaloStep({ isolate, undecided, setOrganism, genus, species, src, width,
               {reading.review ? <span className="auto review">review</span> : <CategoryBadge category={category(reading)} standard={exp.standard} compact />}
             </span>
           </span>
-          <button className="primary" onClick={onSave} disabled={busy}>Save plate</button>
+          <button className="primary" onClick={onSave} disabled={busy}>{saveLabel}</button>
         </div>
       </aside>
     </div>

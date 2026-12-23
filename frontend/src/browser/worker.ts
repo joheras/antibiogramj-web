@@ -253,6 +253,26 @@ const commands = {
       .map((z) => ({ ...z, r: Math.round(z.r * 100) / 100 }));
   },
 
+  /** Zones of disks of a saved plate. */
+  async plateHalos(args: { image: Blob; disks: C.Circle[] }): Promise<Zone[]> {
+    const img = await decode(args.image);
+    const { cv } = await loadCv();
+    return measureZones(cv, C.brightness(img), img.width, img.height, args.disks)
+      .map((z) => ({ ...z, r: Math.round(z.r * 100) / 100 }));
+  },
+
+  /** Letters-only images of disks of a saved plate, as learned when it was saved (null: outside the image). */
+  async letters(args: { image: Blob; disks: C.Circle[] }): Promise<(Blob | null)[]> {
+    const img = await decode(args.image);
+    const { cv } = await loadCv();
+    const out: (Blob | null)[] = [];
+    for (const d of args.disks) {
+      const c = C.diskCrop(img, d);
+      out.push(c && await encode(C.keepOnlyLetters(cv, c)));
+    }
+    return out;
+  },
+
   /** Annotated image of a saved plate (reinterpretation with another standard). */
   async annotate(args: { image: Blob; annotations: Annotation[] }) {
     return renderAnnotations(await decode(args.image), args.annotations);

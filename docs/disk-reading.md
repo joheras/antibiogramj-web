@@ -24,6 +24,27 @@ correcciones del usuario.**
 - Coste: un modelo de 10,7 MB (fp32; ~3 MB cuantizado a int8), y ~0,5 s por disco en la CPU del servidor. En WASM
   se esperan ~1–2 s por disco, a medir.
 
+## Corrección de diciembre de 2026
+
+La confianza sola no bastaba: mide si el código explica el texto leído mejor que otros textos, no si el texto se ve
+claro. Un `CIP 5` boca abajo se aceptaba como `S 10`. Ahora:
+
+1. Si hay una raya bajo el código, solo se leen los ángulos en los que queda debajo (`upright_angle`).
+2. Sin raya, solo se deja de probar ángulos cuando la lectura es buena **y** el texto es claro (`STOP_CLEAR`).
+3. Gana la mejor suma de confianza y claridad (verosimilitud de la lectura libre), no solo la confianza.
+4. Se acepta sin revisión (`Reading.sure`) con confianza ≥ −2 y claridad ≥ −3; sin raya, nunca un código de dos
+   caracteres (`W 5`, `P 1`), que suele ser un trozo de otro más largo.
+
+| Lecturas | Aceptadas mal, antes | Ahora | Aceptadas bien, antes | Ahora | Código correcto en primer lugar, ahora |
+|---|---|---|---|---|---|
+| 103 discos de fotos de móvil × 4 giros | 11/412 | 0/412 | 91 % | 92 % | 97 % |
+| 18 discos de fotos de WhatsApp × 4 giros | 13/72 | 0/72 | 58 % | 51 % | 74 % |
+| Dryad, 40 placas (320 discos, 24 px de radio) | 49/320 | 0/320 | 65 % | 68 % | 84 % |
+| Dryad, otras 40 placas, no usadas para elegir la regla | – | 3/320 | – | 65 % | 82 % |
+
+Los umbrales se eligieron con la mitad de las placas de las tres primeras filas, pero todas se miraron al diseñar la
+regla. Las cifras de aceptación del resumen de este documento son las del criterio anterior.
+
 ## Estado: integrado en la aplicación (noviembre de 2026)
 
 El lector recomendado está integrado en las dos versiones, con el mismo algoritmo y los mismos resultados:
