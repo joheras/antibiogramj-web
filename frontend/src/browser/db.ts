@@ -62,6 +62,7 @@ export async function write<T>(stores: StoreName[], fn: (tx: IDBTransaction) => 
   try {
     result = await fn(tx);
   } catch (e) {
+    committed.catch(() => undefined); // the error reported is ``e``
     tx.abort();
     throw e;
   }

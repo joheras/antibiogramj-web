@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   api, bacteriaLabel, breakpointFamily, categorise, CATEGORIES, categoryLabel, familyLabel, type BacteriaIn,
@@ -11,7 +11,8 @@ import { speciesStatus, type Isolate } from "../breakpointSpecies";
 import { antibioticGroups } from "../customAntibiotics";
 import CategoryBadge from "../components/CategoryBadge";
 import { exampleBacteria, exampleFile } from "../example";
-import { clearHandoff, currentHandoff, plateSaved } from "../handoff";
+import { draftKey, dropDraft, loadDraft, saveDraft, type Draft, type WizardState } from "../draft";
+import { clearHandoff, currentHandoff, photoDone, plateSaved, type PhotoSource } from "../handoff";
 import { genusSuggestions, organismOf, speciesSuggestions } from "../expertRules";
 import { useImageUrl } from "../components/AsyncImage";
 import ImageEditor, { type EditorCircle } from "../components/ImageEditor";
@@ -23,7 +24,7 @@ import { QcCell, QcStrainSelect } from "../components/Qc";
 import { qcFamily, qcResult, qcStrain, QC_SOURCE } from "../qc";
 import { onProgress } from "../progress";
 import { useSession } from "../session";
-import { choicesOf, keepChoices, keepReadings, organismKey, withOrganism, type Choices, type Disk, type Reading } from "../wizardState";
+import { choicesOf, keepChoices, keepReadings, lastDiskNumber, organismKey, usableDraft, withOrganism, type Choices, type Disk, type Reading } from "../wizardState";
 import { Legend } from "./PlatePage";
 
 const STEPS = ["Organism & image", "Pre-processing", "Disks", "Antibiotics", "Inhibition zones"];
@@ -35,7 +36,7 @@ const newId = () => `d${++nextId}`;
 export default function WizardPage() {
   const experimentId = Number(useParams().id);
   const navigate = useNavigate();
-  const { catalog } = useSession();
+  const { catalog, user } = useSession();
   const [params] = useSearchParams();
   const isExample = params.get("example") === "1";
   // A photo chosen in the Inbox (Google Drive or the local import queue).
@@ -61,6 +62,8 @@ export default function WizardPage() {
   const [turns, setTurns] = useState(0);
   const [donePlates, setDonePlates] = useState<Circle[]>([]);
   const [handoffDone, setHandoffDone] = useState(false);
+  /** Where the photo came from, until its first plate is saved. */
+  const [source, setSource] = useState<PhotoSource | null>(handoff?.source ?? null);
   // Step 2
   const [disks, setDisks] = useState<Disk[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -103,12 +106,80 @@ export default function WizardPage() {
   const loadExample = () => {
     setTarget("new");
     setBacteria(exampleBacteria(catalog));
-    exampleFile().then(setFile).catch((e) => setError(e.message));
+    exampleFile().then(pickFile).catch((e) => setError(e.message));
   };
   useEffect(() => { if (isExample) loadExample(); }, [isExample]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Another photo: start again without rotation or saved plates.
-  useEffect(() => { setTurns(0); setDonePlates([]); }, [file]);
+  /** Another photo: start again without rotation or saved plates. */
+  const pickFile = (f: File | null) => {
+    setFile(f);
+    setTurns(0);
+    setDonePlates([]);
+  };
+
+  // ------------------------------------------------------------ draft of the analysis (draft.ts)
+  const key = draftKey(user.id, experimentId);
+  const [found, setFound] = useState<{ draft: Draft; file: File } | null>(null);
+  const expCreated = exp?.created_at;
+  useEffect(() => {
+    if (expCreated) loadDraft(key, expCreated).then(setFound).catch(() => undefined); // storage blocked: no drafts
+  }, [key, expCreated]);
+
+  /** Writes what is not stored yet; null when everything is. */
+  const pending = useRef<(() => Promise<void>) | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const saved = useRef(false); // the plate is saved: nothing to keep until the next photo is opened
+  useEffect(() => {
+    if (!upload || !file || !expCreated || saved.current) return;
+    const state: WizardState = { step, target, bacteria, crop, autoContrast, turns, donePlates, disks, diskMm, antibioticIds, choices,
+      idents, blankDisks: [...blankDisks], lastBlank, readings, pxPerMm, source };
+    const write = async () => {
+      await saveDraft({ key, experiment: expCreated, saved_at: Date.now(), state }, file);
+      if (pending.current === write) pending.current = null;
+    };
+    pending.current = write;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void write().catch(() => undefined), 300);
+  }, [upload, file, expCreated, key, step, target, bacteria, crop, autoContrast, turns, donePlates, disks, diskMm, antibioticIds, choices,
+    idents, blankDisks, lastBlank, readings, pxPerMm, source]);
+  useEffect(() => {
+    // Asks before leaving only if the draft could not be stored (or not yet).
+    const leaving = (e: BeforeUnloadEvent) => { if (pending.current) e.preventDefault(); };
+    window.addEventListener("beforeunload", leaving);
+    return () => {
+      window.removeEventListener("beforeunload", leaving);
+      clearTimeout(timer.current);
+      void pending.current?.().catch(() => undefined); // another page of the app
+    };
+  }, []);
+
+  /** The plate was saved, or the draft is not wanted. */
+  const forgetDraft = async () => {
+    clearTimeout(timer.current);
+    pending.current = null;
+    setFound(null);
+    await dropDraft(key).catch(() => undefined);
+  };
+
+  const resume = () => run("Recovering the analysis…", async () => {
+    const s = usableDraft(found!.draft.state, exp!.antibiograms.map((a) => a.id), (id) => catalog.antibioticById.has(id));
+    if (s.step > 0) {
+      const up = await uploadTurned(found!.file, s.turns);
+      const res = s.step > 1 ? await api.process(up.upload_id, s.crop, s.autoContrast) : null;
+      setUpload(up);
+      setOriginalVersion((v) => v + 1);
+      setWorking((w) => res && { ...res, version: (w?.version ?? 0) + 1 });
+    }
+    nextId = Math.max(nextId, lastDiskNumber([...s.disks, ...s.readings.map((r) => r.of.disk)]));
+    setFile(found!.file); setTarget(s.target); setBacteria(s.bacteria); setTurns(s.turns); setDonePlates(s.donePlates);
+    setCrop(s.crop); setAutoContrast(s.autoContrast); setDisks(s.disks); setDiskMm(s.diskMm);
+    setAntibioticIds(s.antibioticIds); setChoices(s.choices); setIdents(s.idents);
+    setBlankDisks(new Set(s.blankDisks)); setLastBlank(s.lastBlank); setReadings(s.readings); setPxPerMm(s.pxPerMm);
+    setSource(s.source); setHandoffDone(true);
+    setSelected(s.step > 2 ? (s.disks[Math.max(0, s.readings.findIndex((r) => !r.checked))]?.id ?? null) : null);
+    setFound(null);
+    setStep(s.step);
+  });
 
   const familyId = target === "new" ? bacteria.family_id : exp?.antibiograms.find((a) => a.id === target)?.family.id ?? 0;
 
@@ -140,14 +211,20 @@ export default function WizardPage() {
   }
 
   // ------------------------------------------------------------ transitions
+  async function uploadTurned(photo: File, quarterTurns: number): Promise<UploadResult> {
+    const up = await api.upload(photo);
+    if (!quarterTurns) return up;
+    const r = await api.rotate(up.upload_id, quarterTurns);
+    return { ...up, width: r.width, height: r.height, plate: up.plate && rotateCircle(up.plate, quarterTurns, up.width, up.height) };
+  }
+
   const toPreprocessing = () => run("Uploading image and locating the plate…", async () => {
     if (!file) throw new Error("Choose an image of the plate");
     if (target === "new" && !bacteria.family_id) throw new Error("Choose the bacteria family");
-    let up = await api.upload(file);
-    if (turns) {
-      const r = await api.rotate(up.upload_id, turns);
-      up = { ...up, width: r.width, height: r.height, plate: up.plate && rotateCircle(up.plate, turns, up.width, up.height) };
-    }
+    if (found && !confirm("There is an unfinished analysis in this experiment. Starting this one discards it. Continue?")) return;
+    const up = await uploadTurned(file, turns);
+    saved.current = false;
+    setFound(null);
     setUpload(up);
     setOriginalVersion((v) => v + 1);
     setCrop(donePlates.length ? nextPlateCircle(up.plate, donePlates, up.width, up.height) : up.plate);
@@ -230,8 +307,13 @@ export default function WizardPage() {
         interpretation: readings[i].interpretation, blank_disk: blankDisks.has(d.id),
       })),
     });
+    saved.current = true;
+    await forgetDraft();
+    if (source) {
+      await photoDone(source);
+      setSource(null);
+    }
     if (handoff && !handoffDone) {
-      await handoff.onSaved?.();
       clearHandoff(handoff);
       setHandoffDone(true);
     }
@@ -272,6 +354,15 @@ export default function WizardPage() {
         {STEPS.map((s, i) => <li key={s} className={i === step ? "current" : i < step ? "done" : ""}><span>{i + 1}</span>{s}</li>)}
       </ol>
       <p className="stepper-compact" aria-hidden>Step {step + 1}/{STEPS.length} · <b>{STEPS[step]}</b></p>
+      {found && step === 0 && !busy && (
+        <div className="note draft-note" role="status">
+          <span><b>Unfinished analysis.</b> {found.file.name}, {new Date(found.draft.saved_at).toLocaleString()}, step {found.draft.state.step + 1} ({STEPS[found.draft.state.step]}).</span>
+          <span className="btn-row">
+            <button className="primary" onClick={resume}>Continue it</button>
+            <button onClick={() => { if (confirm("Discard the unfinished analysis?")) void forgetDraft(); }}>Discard</button>
+          </span>
+        </div>
+      )}
       {isExample && !donePlates.length && (
         <p className="note">
           <b>Example plate.</b> The organism and the image are already filled in: press <b>Next</b> at every step and
@@ -293,7 +384,7 @@ export default function WizardPage() {
       {step === 0 && (
         <StepOrganism
           exp={exp} target={target} setTarget={setTarget} bacteria={bacteria} setBacteria={setBacteria}
-          file={file} setFile={setFile} onNext={toPreprocessing} onExample={loadExample} busy={!!busy}
+          file={file} setFile={pickFile} onNext={toPreprocessing} onExample={loadExample} busy={!!busy}
         />
       )}
 

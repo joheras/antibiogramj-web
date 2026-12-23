@@ -237,6 +237,7 @@ details summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
 }
 
 .note { background: var(--accent-soft); border-radius: 8px; padding: 10px 14px; font-size: 0.9rem; margin: 0 0 16px; }
+.draft-note { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
 .ok { color: var(--s-fg); background: var(--s-bg); padding: 8px 12px; border-radius: 8px; }
 .img-placeholder { background: var(--surface-2); min-height: 120px; border-radius: 8px; }
 .plate-thumb .img-placeholder { width: 120px; height: 120px; }

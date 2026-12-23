@@ -1,7 +1,9 @@
 // Google Drive REST API v3 client for the in-browser version, plus the sync steps built on it (folders,
 // per-experiment backups with conflict detection, phone captures). It only talks to www.googleapis.com with an
 // access token of the scope drive.file (the app sees only the files it created) obtained by googleAuth.ts.
-// No imports and no DOM: scripts/test-drive.mts runs it in Node against a mocked fetch.
+// No DOM: scripts/test-drive.mts runs it in Node against a mocked fetch.
+
+import { backupExtension, ZIP_TYPE } from "./backupFile.ts"; // with ".ts": also run by Node
 
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
 const API = "https://www.googleapis.com/drive/v3";
@@ -44,6 +46,8 @@ export interface DriveClientOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Attempts for rate-limit and server errors (exponential backoff). */
   attempts?: number;
+  /** Size (bytes) from which the content is sent on its own (resumable upload) instead of with the metadata. */
+  largeUpload?: number;
   isOnline?: () => boolean;
 }
 
@@ -57,13 +61,13 @@ export class DriveClient {
 
   constructor(opts: DriveClientOptions) {
     this.opts = {
-      fetch: (...a) => fetch(...a), sleep: sleepMs, attempts: 4,
+      fetch: (...a) => fetch(...a), sleep: sleepMs, attempts: 4, largeUpload: 50e6,
       isOnline: () => typeof navigator === "undefined" || navigator.onLine !== false, ...opts,
     };
   }
 
   /** Sends a request with the token; retries rate-limit and server errors; maps failures to DriveError. */
-  async request(url: string, init: RequestInit = {}): Promise<Response> {
+  async request(url: string, init: RequestInit = {}, attempts = this.opts.attempts): Promise<Response> {
     for (let attempt = 1; ; attempt++) {
       if (!this.opts.isOnline()) throw new DriveError("offline", "You are offline. The data will be sent to Google Drive when the connection is back.");
       const token = await this.opts.getToken();
@@ -72,14 +76,14 @@ export class DriveClient {
         res = await this.opts.fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${token}` } });
       } catch {
         // fetch only rejects on network failures (or CORS errors, which Google does not cause for valid requests).
-        if (attempt < this.opts.attempts) { await this.opts.sleep(500 * 2 ** attempt); continue; }
+        if (attempt < attempts) { await this.opts.sleep(500 * 2 ** attempt); continue; }
         throw new DriveError("offline", "Cannot reach Google Drive. Check the connection and try again.");
       }
       if (res.ok) return res;
       const err = await errorOf(res);
       if (err.kind === "auth") this.opts.onAuthError?.();
       const retry = err.kind === "rateLimit" || res.status >= 500;
-      if (retry && attempt < this.opts.attempts) {
+      if (retry && attempt < attempts) {
         await this.opts.sleep(1000 * 2 ** (attempt - 1) + Math.random() * 250);
         continue;
       }
@@ -125,8 +129,20 @@ export class DriveClient {
     });
   }
 
-  /** Creates a file with its content (multipart upload; fine up to a few tens of MB). */
+  /** Large files: Drive gives an address for the upload and the content is sent to it on its own. */
+  private async sendLarge(method: "POST" | "PATCH", path: string, meta: object, body: Blob, mimeType: string): Promise<DriveFile> {
+    const start = await this.request(`${UPLOAD}/${path}?uploadType=resumable&fields=${FILE_FIELDS}`, {
+      method, headers: { "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mimeType }, body: JSON.stringify(meta),
+    });
+    const url = start.headers.get("Location");
+    if (!url?.startsWith("https://www.googleapis.com/")) throw new DriveError("other", "Google Drive did not accept the upload of a large file. Try again.");
+    // Not retried: an upload that stopped half-way starts again with another address.
+    return (await this.request(url, { method: "PUT", headers: { "Content-Type": mimeType }, body }, 1)).json() as Promise<DriveFile>;
+  }
+
+  /** Creates a file with its content. */
   upload(meta: { name: string; parents: string[]; mimeType: string; appProperties?: Record<string, string> }, body: Blob): Promise<DriveFile> {
+    if (body.size > this.opts.largeUpload) return this.sendLarge("POST", "files", meta, body, meta.mimeType);
     const { boundary, blob } = multipart(meta, body, meta.mimeType);
     return this.json(`${UPLOAD}/files?uploadType=multipart&fields=${FILE_FIELDS}`, {
       method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body: blob,
@@ -135,6 +151,7 @@ export class DriveClient {
 
   /** Replaces the content (and optionally metadata) of a file. */
   update(id: string, body: Blob, mimeType: string, meta: { name?: string; appProperties?: Record<string, string> } = {}): Promise<DriveFile> {
+    if (body.size > this.opts.largeUpload) return this.sendLarge("PATCH", `files/${encodeURIComponent(id)}`, { ...meta, mimeType }, body, mimeType);
     const { boundary, blob } = multipart(meta, body, mimeType);
     return this.json(`${UPLOAD}/files/${encodeURIComponent(id)}?uploadType=multipart&fields=${FILE_FIELDS}`, {
       method: "PATCH", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body: blob,
@@ -247,20 +264,21 @@ const safeName = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").re
 export async function saveExperiment(c: DriveClient, backupsFolder: string, exp: { uid: string; name: string },
   body: Blob, known: SyncRecord | undefined, device: string, now = new Date()): Promise<SaveResult> {
   const appProperties = { aj: "experiment", uid: exp.uid, name: exp.name.slice(0, 80) };
-  const name = `${safeName(exp.name)}.antibiogramj.json`;
+  const ext = backupExtension(body), type = body.type || "application/json";
+  const name = `${safeName(exp.name)}${ext}`;
   const files = await c.list(`appProperties has { key='uid' and value=${quote(exp.uid)} } and appProperties has { key='aj' and value='experiment' } and ${quote(backupsFolder)} in parents and trashed = false`);
   const current = known && files.find((f) => f.id === known.fileId);
   if (current && current.version === known!.version) {
     // A conflict copy written by this device keeps its name and flag.
     const meta = current.appProperties?.conflict ? { appProperties: { ...appProperties, conflict: "1" } } : { name, appProperties };
-    return { file: await c.update(current.id, body, "application/json", meta), conflict: false };
+    return { file: await c.update(current.id, body, type, meta), conflict: false };
   }
   if (!files.some((f) => !f.appProperties?.conflict)) {
-    return { file: await c.upload({ name, parents: [backupsFolder], mimeType: "application/json", appProperties }, body), conflict: false };
+    return { file: await c.upload({ name, parents: [backupsFolder], mimeType: type, appProperties }, body), conflict: false };
   }
   const file = await c.upload({
-    name: `${safeName(exp.name)} (conflict, ${safeName(device)} ${stamp(now)}).antibiogramj.json`, parents: [backupsFolder],
-    mimeType: "application/json", appProperties: { ...appProperties, conflict: "1" },
+    name: `${safeName(exp.name)} (conflict, ${safeName(device)} ${stamp(now)})${ext}`, parents: [backupsFolder],
+    mimeType: type, appProperties: { ...appProperties, conflict: "1" },
   }, body);
   return { file, conflict: true };
 }
@@ -268,13 +286,13 @@ export async function saveExperiment(c: DriveClient, backupsFolder: string, exp:
 /** A full backup: a new file every time (never overwritten). */
 export function saveFullBackup(c: DriveClient, backupsFolder: string, body: Blob, count: number, now = new Date()): Promise<DriveFile> {
   return c.upload({
-    name: `All experiments ${stamp(now)}.antibiogramj.json`, parents: [backupsFolder], mimeType: "application/json",
+    name: `All experiments ${stamp(now)}${backupExtension(body)}`, parents: [backupsFolder], mimeType: body.type || "application/json",
     appProperties: { aj: "full", count: String(count) },
   }, body);
 }
 
-export function listBackups(c: DriveClient, backupsFolder: string): Promise<DriveFile[]> {
-  return c.list(`${quote(backupsFolder)} in parents and trashed = false and mimeType = 'application/json'`);
+export async function listBackups(c: DriveClient, backupsFolder: string): Promise<DriveFile[]> {
+  return (await c.list(`${quote(backupsFolder)} in parents and trashed = false`)).filter((f) => ["application/json", ZIP_TYPE].includes(f.mimeType));
 }
 
 // ------------------------------------------------------------- phone captures

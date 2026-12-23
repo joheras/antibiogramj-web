@@ -20,14 +20,37 @@ export default function ExperimentsPage() {
   const load = () => api.experiments().then(setExperiments).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
 
+  // With hundreds of plates both take a while.
+  const [working, setWorking] = useState(false);
+  async function backUp() {
+    setError(null);
+    setNotice("Preparing the backup…");
+    setWorking(true);
+    try {
+      const file = await api.exportBackup();
+      download(file);
+      setNotice(`Backup saved as ${file.filename}.`);
+    } catch (e) {
+      setNotice(null);
+      setError(`The backup could not be made: ${(e as Error).message}`);
+    } finally {
+      setWorking(false);
+    }
+  }
+
   async function restore(file: File) {
     setError(null);
+    setNotice(`Restoring ${file.name}…`);
+    setWorking(true);
     try {
       const n = await api.importBackup(file);
       setNotice(`${n} experiment(s) restored from ${file.name}.`);
       load();
     } catch (e) {
+      setNotice(null);
       setError((e as Error).message);
+    } finally {
+      setWorking(false);
     }
   }
 
@@ -62,10 +85,10 @@ export default function ExperimentsPage() {
         <div className="actions">
           {MODE === "browser" && (
             <>
-              <button onClick={() => api.exportBackup().then(download).catch((e) => setError(e.message))}
+              <button onClick={() => backUp()} disabled={working}
                 title="Save all experiments, images and learned templates to a file">Back up</button>
-              <button onClick={() => fileRef.current?.click()} title="Add the experiments of a backup file">Restore</button>
-              <input ref={fileRef} type="file" accept=".json,application/json" hidden
+              <button onClick={() => fileRef.current?.click()} disabled={working} title="Add the experiments of a backup file">Restore</button>
+              <input ref={fileRef} type="file" accept=".zip,.json,application/zip,application/json" hidden
                 onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) restore(f); }} />
             </>
           )}

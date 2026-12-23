@@ -4,9 +4,10 @@
 // (and to the people the user shares an experiment with); the app can only see the files it created there and the
 // files the user opens with the Google Picker (scope drive.file).
 
+import { openBackup } from "./backupFile";
 import { useSyncExternalStore } from "react";
 import { ApiError, type BacteriaIn } from "../api";
-import { onPlateSaved, setHandoff } from "../handoff";
+import { onPhotoDone, onPlateSaved, setHandoff } from "../handoff";
 import { qcStrain } from "../qc";
 import * as q from "./captureDb";
 import type { LocalItem, Organism, OutboxItem } from "./captureDb";
@@ -17,7 +18,7 @@ import {
 import * as auth from "./googleAuth";
 import { deletedExperiments, forgetDeletions } from "./deletions";
 import {
-  backupBlob, experimentRecords, experimentUid, experimentUids, importBackupFile, removeExperiment, renewExperimentUid, type StoredExperiment,
+  backupBlob, experimentRecords, experimentUid, experimentUids, importBackupFile, removeExperiment, renewExperimentUid, type BackupRecords, type StoredExperiment,
 } from "./localApi";
 import { announceShare, invitationsFor, type Invitation } from "./invites";
 import { pickerConfigured, pickSharedFiles } from "./picker";
@@ -167,13 +168,7 @@ export interface BackupPreview { file: DriveFile; blob: Blob; experiments: { nam
 
 export async function previewDriveBackup(file: DriveFile): Promise<BackupPreview> {
   const blob = await client.download(file.id);
-  let parsed: { format?: string; experiments?: { name: string; uid?: string }[] };
-  try {
-    parsed = JSON.parse(await blob.text());
-  } catch {
-    throw new Error("The file is not an AntibiogramJ backup");
-  }
-  if (parsed.format !== "antibiogramj-backup" || !Array.isArray(parsed.experiments)) throw new Error("The file is not an AntibiogramJ backup");
+  const parsed = (await openBackup<BackupRecords>(blob)).records;
   const local = await experimentUids();
   return { file, blob, experiments: parsed.experiments.map((e) => ({ name: e.name, exists: !!e.uid && local.has(e.uid) })) };
 }
@@ -295,7 +290,7 @@ const store: LocalStore = {
   }))),
   async export(id) {
     const blob = await backupBlob([id]);
-    return { blob, hash: await backupHash(JSON.parse(await blob.text())) };
+    return { blob, hash: await backupHash((await openBackup<Parameters<typeof backupHash>[0]>(blob)).records) };
   },
   async add(blob) {
     return hashOf((await importBackupFile(blob)).stored[0]);
@@ -626,6 +621,8 @@ export async function markInboxProcessed(item: InboxItem): Promise<void> {
   }
 }
 
+onPhotoDone((s) => (s.kind === "drive" ? markInboxProcessed(s.item as InboxItem) : removeLocal(s.id).catch(() => undefined)));
+
 /** Downloads the photo (the original when there is one) and hands it to the wizard. */
 export async function prepareInboxAnalysis(item: InboxItem, families: { id: number }[]): Promise<void> {
   const m = item.meta;
@@ -648,7 +645,7 @@ export async function prepareInboxAnalysis(item: InboxItem, families: { id: numb
     file: new File([blob], name, { type: blob.type || "image/jpeg" }),
     bacteria: organismOf(m, families),
     label: `Photo from the Google Drive inbox, taken ${new Date(m.captured_at).toLocaleString()} on ${m.device}.`,
-    onSaved: () => markInboxProcessed(item),
+    source: { kind: "drive", item },
   });
 }
 
@@ -687,6 +684,6 @@ export function prepareLocalAnalysis(item: LocalItem, families: { id: number }[]
     file: item.file,
     bacteria: item.organism ? organismOf(item.organism, families) : {},
     label: `Photo from the import queue of this computer: ${item.file.name}.`,
-    onSaved: () => removeLocal(item.id).catch(() => undefined),
+    source: { kind: "local", id: item.id },
   });
 }

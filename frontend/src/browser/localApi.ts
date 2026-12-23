@@ -10,6 +10,7 @@ import { cleanIndication } from "../indication";
 import { pickBreakpoint, type Isolate } from "../breakpointSpecies";
 import { cleanCustomAntibiotic, customKey } from "../customAntibiotics";
 import catalogJson from "./catalog.json";
+import { backupExtension, openBackup, writeBackup, type OpenBackup } from "./backupFile";
 import * as db from "./db";
 import { rememberDeletion } from "./deletions";
 import { LocalChangedError } from "./sync";
@@ -369,25 +370,13 @@ function loadTemplates(): Promise<number> {
 const uploads = new Map<string, { filename: string; original: string; working?: string }>();
 
 // ---------------------------------------------------------------- backup
-interface Backup {
-  format: "antibiogramj-backup"; version: 1; exported_at: string;
+/** The records of a backup file (backupFile.ts adds the images). */
+export interface BackupRecords {
+  exported_at: string;
   experiments: ExperimentRec[]; antibiograms: AntibiogramRec[]; plates: PlateRec[]; templates: TemplateRec[];
-  blobs: Record<string, string>; // data URLs
   /** Custom antibiotics used by the plates (all of them in a full backup). Absent in older backups. */
   custom_antibiotics?: CustomAntibioticRec[];
 }
-
-const toDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
-  const r = new FileReader();
-  r.onload = () => resolve(r.result as string);
-  r.onerror = () => reject(r.error);
-  r.readAsDataURL(blob);
-});
-
-const fromDataUrl = async (url: string) => {
-  if (!url.startsWith("data:image/")) throw invalid("Invalid image in the backup file");
-  return (await fetch(url)).blob();
-};
 
 // ------------------------------------------------------------------- the API
 export const localApi: Api = {
@@ -740,7 +729,7 @@ export const localApi: Api = {
   // ---------------------------------------------------------------- backup
   async exportBackup(): Promise<Download> {
     const blob = await backupBlob();
-    return { url: URL.createObjectURL(blob), filename: `antibiogramj-backup-${now().slice(0, 10)}.json` };
+    return { url: URL.createObjectURL(blob), filename: `antibiogramj-backup-${now().slice(0, 10)}${backupExtension(blob)}` };
   },
 
   /** Adds the experiments of a backup to the current data (never overwrites). Returns how many were added. */
@@ -791,13 +780,16 @@ export async function removeExperiment(id: number, expected?: StoredExperiment):
  */
 export async function importBackupFile(file: Blob, replace?: number, expected?: StoredExperiment):
   Promise<{ count: number; kept: string[]; stored: StoredExperiment[] }> {
-  let backup: Backup;
+  let opened: OpenBackup<BackupRecords>;
+  const blobs = new Map<string, Blob>(); // handles: the images stay in the file until they are stored
   try {
-    backup = JSON.parse(await file.text());
-  } catch {
-    throw invalid("The file is not an AntibiogramJ backup");
+    opened = await openBackup(file);
+    // Every image is checked before anything is written.
+    for (const key of opened.keys) blobs.set(key, await opened.image(key));
+  } catch (e) {
+    throw invalid((e as Error).message);
   }
-  if (backup?.format !== "antibiogramj-backup" || backup.version !== 1) throw invalid("The file is not an AntibiogramJ backup");
+  const backup = opened.records;
 
   // Custom antibiotics of the backup: the same one in this browser (same identity, otherwise same name, class and
   // disk content), or a new one with ids of this browser. Their ids and breakpoint ids are mapped.
@@ -834,8 +826,6 @@ export async function importBackupFile(file: Blob, replace?: number, expected?: 
     ...m, antibiotic_id: antibioticMap.get(m.antibiotic_id)!,
     breakpoint_id: m.breakpoint_id === null ? null : breakpointMap.get(m.breakpoint_id) ?? null,
   });
-  const blobs = new Map<string, Blob>();
-  for (const [key, url] of Object.entries(backup.blobs)) blobs.set(key, await fromDataUrl(url));
 
   const existingTemplates = await db.getAll<TemplateRec>("templates");
   const kept: string[] = [];
@@ -849,10 +839,11 @@ export async function importBackupFile(file: Blob, replace?: number, expected?: 
     for (const c of newCustom) await db.put(tx, "custom_antibiotics", c);
     const expIds = new Map<number, number>(), abgIds = new Map<number, number>();
     const putBlob = async (key: string) => {
-      const blob = blobs.get(key);
-      if (!blob) throw invalid("The backup is incomplete");
-      const newBlobKey = newKey();
-      await db.put(tx, "blobs", blob, newBlobKey);
+      const blob = blobs.get(key), newBlobKey = newKey();
+      // An image that was already lost when the backup was made: the plate keeps its measurements. It never
+      // replaces an experiment of this browser, which may have the image.
+      if (!blob && replace !== undefined) throw invalid("The backup is incomplete");
+      if (blob) await db.put(tx, "blobs", blob, newBlobKey);
       return newBlobKey;
     };
     if (replace !== undefined) {
@@ -880,7 +871,7 @@ export async function importBackupFile(file: Blob, replace?: number, expected?: 
     }
     for (const t of backup.templates) {
       const antibioticId = t.antibiotic_id >= CUSTOM_ID_BASE ? antibioticMap.get(t.antibiotic_id) : t.antibiotic_id;
-      if (antibioticId === undefined || !knownAntibiotic(t.antibiotic_id) || (counts.get(antibioticId) ?? 0) >= TEMPLATES_PER_ANTIBIOTIC) continue;
+      if (!blobs.has(t.blob_key) || antibioticId === undefined || !knownAntibiotic(t.antibiotic_id) || (counts.get(antibioticId) ?? 0) >= TEMPLATES_PER_ANTIBIOTIC) continue;
       counts.set(antibioticId, (counts.get(antibioticId) ?? 0) + 1);
       await db.put(tx, "templates", { antibiotic_id: antibioticId, blob_key: await putBlob(t.blob_key) });
     }
@@ -906,15 +897,9 @@ export async function backupBlob(experimentIds?: number[]): Promise<Blob> {
   await ensureCustom();
   const used = new Set(plates.flatMap((p) => p.measurements.map((m) => m.antibiotic_id)));
   const custom = [...customById.values()].filter((c) => !only || used.has(c.id));
-  const blobs: Record<string, string> = {};
   const keys = [...plates.flatMap((p) => [p.image_key, p.annotated_key]), ...templates.map((t) => t.blob_key)];
-  for (const key of keys) {
-    const blob = await db.get<Blob>("blobs", key);
-    if (blob) blobs[key] = await toDataUrl(blob);
-  }
-  const backup: Backup = { format: "antibiogramj-backup", version: 1, exported_at: now(), experiments, antibiograms, plates, templates, blobs,
-    custom_antibiotics: custom };
-  return new Blob([JSON.stringify(backup)], { type: "application/json" });
+  const records: BackupRecords = { exported_at: now(), experiments, antibiograms, plates, templates, custom_antibiotics: custom };
+  return writeBackup(records, keys, (key) => db.get<Blob>("blobs", key), { zip: !only });
 }
 
 async function ensureUids() {

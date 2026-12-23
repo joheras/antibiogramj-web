@@ -302,6 +302,7 @@ npm run test:rules      # checks the EUCAST expert system on synthetic isolates
 npm run test:phenotypes # checks the resistance phenotypes (ESBL, AmpC, carbapenemases, MRSA)
 npm run test:species    # checks the choice of the breakpoint by species (same cases as the backend)
 npm run test:drive      # checks the Google Drive client and the sync engine against a mocked Drive API
+npm run test:backup     # checks the backup files (ZIP and JSON), with hundreds of plates and damaged files
 npm run test:results    # checks the sorting and grouping of the results tables
 npm run test:custom     # checks custom antibiotics, blank disks and repeated antibiotics
 ```
@@ -320,9 +321,15 @@ internal share served over HTTP(S)); it uses hash URLs, so no rewrite rules are 
   downscaled in the worker before analysis; the image editor supports pinch-zoom and pan with larger touch targets,
   and the wizard uses a compact step indicator and a sticky action bar on small screens.
 * Data lives in the browser's IndexedDB of that site: **Back up** saves everything (experiments, images, learned
-  templates) to one `.json` file and **Restore** adds a backup's experiments. Clearing the site data deletes it.
+  templates) to one `.zip` file (`backup.json` and the images; `src/browser/backupFile.ts`) and **Restore** adds a
+  backup's experiments. The `.json` backups of earlier versions are still read. The ZIP is written and read in parts:
+  a single JSON text failed from about 120 plates. A file of one experiment in Google Drive is still JSON up to 100 MB
+  of images, so that computers with an earlier version can read it, and ZIP above. Clearing the site data deletes the data.
+* **Analysis in progress** (both builds, `src/draft.ts`): the photo and the work of the wizard are kept in the browser,
+  one per user and experiment, and *Add plate* offers to continue it after reloading or leaving the page. It is
+  deleted when the plate is saved, or after 30 days. The browser asks before leaving only if it could not be stored.
 * **Google Drive (optional)**: save/load experiments to the user's own Drive, **keep all experiments in sync**
-  between the user's computers (one file per experiment in `AntibiogramJ/Sync`, conflicts and deletions handled),
+  between the user's computers (one file per experiment in `AntibiogramJ/Sync`, conflicts, simultaneous uploads and deletions handled),
   **share an experiment** with another Google account (can view / can edit; the recipient opens it with the Google
   Picker, which needs `VITE_GOOGLE_API_KEY`), phone **Capture** mode that sends
   photos to `AntibiogramJ/Inbox`, and an **Inbox** on the computer that opens the wizard with them (plus a local

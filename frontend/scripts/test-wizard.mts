@@ -1,7 +1,7 @@
 // Checks what the wizard keeps when going back and forward (src/wizardState.ts).
 //   node --experimental-strip-types --no-warnings scripts/test-wizard.mts
 import assert from "node:assert/strict";
-import { choicesOf, keepChoices, keepReadings, withOrganism, type Disk, type Reading } from "../src/wizardState.ts";
+import { choicesOf, keepChoices, keepReadings, lastDiskNumber, usableDraft, withOrganism, type Disk, type Reading } from "../src/wizardState.ts";
 
 const disk = (id: string, cx: number, r = 10): Disk => ({ id, cx, cy: 50, r });
 const disks = [disk("a", 0), disk("b", 100), disk("c", 200)];
@@ -50,4 +50,11 @@ assert.equal(open.of.organism, "staphylococcus spp.|staphylococcus|epidermidis|"
 const [uti] = withOrganism([reading(disks[0], 1, { breakpoints: [bp(3, "iv"), bp(4, "oral (uncomplicated UTI only)")], breakpoint_id: 3, checked: true, halo_r: 55 })],
   { ...staph("aureus"), indication: "uti" }, () => "X");
 assert.deepEqual([uti.breakpoint_id, uti.checked, uti.halo_r], [4, false, 55], "another indication: its breakpoint, to be checked");
+// A draft recovered after reloading the page.
+assert.equal(lastDiskNumber([disk("d3", 0), disk("d12", 0), disk("x", 0)]), 12);
+assert.equal(lastDiskNumber([]), 0);
+const draft = { step: 4, target: 5 as "new" | number, antibioticIds: [1, 2] as (number | null)[] };
+assert.deepEqual(usableDraft(draft, [5], () => true), draft);
+assert.deepEqual(usableDraft(draft, [6], () => true), { ...draft, target: "new", step: 0 }, "its antibiogram was deleted");
+assert.deepEqual(usableDraft({ ...draft, target: "new" }, [], (id) => id !== 2), { step: 3, target: "new", antibioticIds: [1, null] }, "its antibiotic was deleted");
 console.log("wizard state: ok");

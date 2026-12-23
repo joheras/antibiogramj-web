@@ -16,13 +16,14 @@ import { QcCell, QcPanel } from "../components/Qc";
 import { qcStrain } from "../qc";
 import ReinterpretPanel from "../components/ReinterpretPanel";
 import { CATEGORY_NAME } from "../expertRules";
+import { draftKey, dropDraft } from "../draft";
 import { useSession } from "../session";
 import { SaveExperimentButton } from "virtual:browser-ui";
 
 export default function ExperimentPage() {
   const id = Number(useParams().id);
   const navigate = useNavigate();
-  const { catalog } = useSession();
+  const { catalog, user } = useSession();
   const [reinterpreting, setReinterpreting] = useState(false);
   const [exp, setExp] = useState<ExperimentDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +38,7 @@ export default function ExperimentPage() {
   async function removeExperiment() {
     if (!exp || !confirm(`Delete the experiment "${exp.name}" with all its antibiograms and plates? This cannot be undone.`)) return;
     await api.deleteExperiment(exp.id);
+    void dropDraft(draftKey(user.id, exp.id)).catch(() => undefined);
     navigate("/");
   }
 

@@ -26,6 +26,7 @@ class FakeDrive {
   requests: { method: string; url: string }[] = [];
   /** Responses to return before handling normally (status, body), consumed in order. */
   failures: { status: number; body?: unknown; network?: boolean }[] = [];
+  sessions = new Map<string, { id?: string; meta: { name?: string; mimeType: string; appProperties?: Record<string, string> }; who: string }>();
   seq = 0;
   token = "tok";
   /** Account (token) of each e-mail address, for sharing. */
@@ -131,6 +132,20 @@ class FakeDrive {
     if (path === "/drive/v3/files" && method === "POST") {
       const meta = JSON.parse(String(init.body));
       return json(pub(this.add({ ...meta, owner: who })));
+    }
+    // Resumable uploads: the metadata first, then the content to the address given.
+    if (url.searchParams.get("uploadType") === "resumable") {
+      const session = `s${++this.seq}`;
+      this.sessions.set(session, { id: /files\/([^/]+)$/.exec(path)?.[1], meta: JSON.parse(String(init.body)), who });
+      return new Response(null, { headers: { Location: `https://www.googleapis.com/upload/session?upload_id=${session}` } });
+    }
+    if (path === "/upload/session") {
+      assert.equal(method, "PUT");
+      const { id, meta, who: owner } = this.sessions.get(url.searchParams.get("upload_id")!)!;
+      const content = await (init.body as Blob).text();
+      const f = id ? this.files.get(id)! : this.add({ ...meta, owner });
+      Object.assign(f, { content, version: String(Number(f.version) + 1), mimeType: meta.mimeType, name: meta.name ?? f.name, appProperties: { ...f.appProperties, ...meta.appProperties } });
+      return json(pub(f));
     }
     const upload = /^\/upload\/drive\/v3\/files(?:\/([^/]+))?$/.exec(path);
     if (upload) {
@@ -240,6 +255,26 @@ await test("multipart upload and update keep metadata and content", async () => 
   const u = await client.update(f.id, blob('{"x":2}'), "application/json");
   assert.equal(await (await client.download(f.id)).text(), '{"x":2}');
   assert.equal(u.version, "2");
+});
+
+await test("large files are sent on their own, not with the metadata", async () => {
+  const drive = new FakeDrive();
+  const c = new DriveClient({ getToken: async () => "tok", fetch: drive.fetch as typeof fetch, sleep: async () => undefined, attempts: 3, isOnline: () => true, largeUpload: 10 });
+  const f = await c.upload({ name: "big.zip", parents: ["p"], mimeType: "application/zip", appProperties: { aj: "full" } }, blob("0123456789a", "application/zip"));
+  assert.equal(drive.files.get(f.id)!.content, "0123456789a");
+  assert.equal(drive.files.get(f.id)!.appProperties!.aj, "full");
+  const u = await c.update(f.id, blob("abcdefghijklm"), "application/json", { name: "big.json", appProperties: { count: "2" } });
+  assert.deepEqual([u.id, u.name, u.mimeType, u.appProperties], [f.id, "big.json", "application/json", { aj: "full", count: "2" }]);
+  assert.equal(await (await c.download(f.id)).text(), "abcdefghijklm");
+  assert.ok(!drive.requests.some((r) => r.url.includes("multipart")));
+  // A failure of the content is not repeated against the same address.
+  const before = drive.requests.length;
+  const real = drive.fetch;
+  drive.fetch = async (i, init) => { if (init?.method === "PUT") drive.failures = [{ status: 503 }]; return real(i, init); };
+  const c2 = new DriveClient({ getToken: async () => "tok", fetch: ((i: string, x: RequestInit) => drive.fetch(i, x)) as typeof fetch, sleep: async () => undefined, attempts: 3, isOnline: () => true, largeUpload: 10 });
+  await assert.rejects(c2.update(f.id, blob("0123456789abc"), "application/json"), DriveError);
+  assert.equal(drive.requests.length - before, 2);
+  assert.equal(drive.files.get(f.id)!.content, "abcdefghijklm");
 });
 
 await test("rate limits and server errors are retried with backoff", async () => {
@@ -753,6 +788,92 @@ await test("sync: a file written by another computer during the sync is not over
   assert.deepEqual(kinds(r), []);
   assert.deepEqual(JSON.parse(syncFiles(drive)[0].content).plates.map((p: Rec) => p.created_at), ["2026-11-02T11:00"], "B's upload is kept");
   assert.deepEqual(kinds(await A.sync()), ["conflict", "uploaded"], "next time it is a normal conflict");
+});
+
+/** Runs ``other`` just before the first upload of ``c`` that replaces a file (after its last check). */
+function raceAtUpload(c: ReturnType<typeof computer>, drive: FakeDrive, other: () => Promise<unknown>) {
+  let raced = false;
+  (c.client as unknown as { opts: { fetch: typeof fetch } }).opts.fetch = (async (u: string, init?: RequestInit) => {
+    if (!raced && init?.method === "PATCH" && String(u).includes("/upload/")) { raced = true; await other(); }
+    return drive.fetch(u, init);
+  }) as typeof fetch;
+}
+const platesInDrive = (drive: FakeDrive) => syncFiles(drive).filter((f) => f.appProperties!.deleted !== "1")
+  .flatMap((f) => JSON.parse(f.content).plates.map((p: Rec) => String(p.created_at).slice(11))).sort();
+
+await test("sync: two computers that upload at the same moment keep both edits", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  A.store.create("Run 8", "u-8");
+  await A.sync();
+  await B.sync();
+  A.store.addPlate(A.store.byUid("u-8")!, "10:00");
+  B.store.addPlate(B.store.byUid("u-8")!, "11:00");
+  // B's upload lands after A's last check: A overwrites it without knowing.
+  raceAtUpload(A, drive, () => B.sync());
+  assert.deepEqual(kinds(await A.sync()), ["uploaded"]);
+  assert.deepEqual(platesInDrive(drive), ["10:00"]);
+  assert.deepEqual(kinds(await B.sync()), ["conflict", "uploaded"], "B sees that its version was overwritten");
+  assert.deepEqual(kinds(await A.sync()), ["downloaded"]);
+  assert.deepEqual(platesInDrive(drive), ["10:00", "11:00"]);
+  assert.deepEqual(B.store.names(), A.store.names());
+  assert.deepEqual(kinds(await B.sync()), []);
+});
+
+await test("sync: an edit uploaded while another computer deletes the experiment comes back", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  A.store.create("Run 8", "u-8");
+  await A.sync();
+  await B.sync();
+  B.store.addPlate(B.store.byUid("u-8")!, "11:00");
+  await A.store.remove(A.store.byUid("u-8")!);
+  raceAtUpload(A, drive, () => B.sync());
+  assert.deepEqual(kinds(await A.sync()), ["deletedInDrive"]);
+  assert.deepEqual(kinds(await B.sync()), ["restored"]);
+  assert.deepEqual(platesInDrive(drive), ["11:00"]);
+  assert.deepEqual(kinds(await A.sync()), ["downloaded"]);
+});
+
+await test("sync: two computers that create the file of the same experiment at the same time keep both versions", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  A.store.create("Run 8", "u-8");
+  await B.store.add((await A.store.export(A.store.byUid("u-8")!)).blob); // from a backup file
+  A.store.addPlate(A.store.byUid("u-8")!, "10:00");
+  B.store.addPlate(B.store.byUid("u-8")!, "11:00");
+  await A.sync();
+  const theirs = syncFiles(drive)[0];
+  theirs.trashed = true; // not visible yet for B
+  await B.sync();
+  theirs.trashed = false;
+  assert.deepEqual(kinds(await B.sync()), ["conflict", "uploaded"]);
+  assert.deepEqual(B.store.names().length, 2);
+  assert.equal(B.store.plates("u-8"), 1);
+});
+
+await test("sync: many edits made elsewhere are followed without false conflicts", async () => {
+  const drive = new FakeDrive();
+  const A = computer(drive, "tok", 0, "Linux computer"), B = computer(drive, "tok", 1000, "Mac");
+  A.store.create("Run 8", "u-8");
+  await A.sync();
+  await B.sync();
+  for (let i = 0; i < 140; i++) {
+    B.store.addPlate(B.store.byUid("u-8")!, `${100 + i}`);
+    assert.deepEqual(kinds(await B.sync()), ["uploaded"]);
+  }
+  for (const [k, v] of Object.entries(syncFiles(drive)[0].appProperties!)) assert.ok(new TextEncoder().encode(k + v).length <= 124, k);
+  assert.deepEqual(kinds(await A.sync()), ["updated"]);
+  // The app of another version does not write the history: its edits are followed as before.
+  const f = syncFiles(drive)[0];
+  A.store.addPlate(A.store.byUid("u-8")!, "999");
+  const { blob: b, hash } = await A.store.export(A.store.byUid("u-8")!);
+  f.content = await b.text();
+  f.appProperties!.hash = hash;
+  assert.deepEqual(kinds(await B.sync()), ["updated"]);
+  // And a tombstone written by it too.
+  Object.assign(f.appProperties!, { hash: "", deleted: "1" });
+  assert.deepEqual(kinds(await B.sync()), ["deleted"]);
 });
 
 await test("sync: failures of one experiment are reported, connection failures stop and are retried later", async () => {

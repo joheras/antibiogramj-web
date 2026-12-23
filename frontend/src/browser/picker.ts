@@ -51,7 +51,7 @@ function loadPicker(): Promise<PickerNs> {
 export interface PickedFile { id: string; name: string }
 
 /**
- * Shows Google's file chooser with the AntibiogramJ files (.json) shared with the user (and, in a second tab,
+ * Shows Google's file chooser with the AntibiogramJ files (.json, or .zip if large) shared with the user (and, in a second tab,
  * all of theirs). With ``fileIds`` (a link to a shared experiment) it shows only those files. Resolves with the
  * chosen files ([] when cancelled).
  */
@@ -60,13 +60,13 @@ export async function pickSharedFiles(token: string, fileIds: string[] = []): Pr
   const picker = await loadPicker();
   return new Promise<PickedFile[]>((resolve) => {
     const view = (owned?: boolean) => {
-      const v = new picker.DocsView(picker.ViewId.DOCS).setMimeTypes("application/json").setIncludeFolders(false).setMode(picker.DocsViewMode.LIST);
+      const v = new picker.DocsView(picker.ViewId.DOCS).setMimeTypes("application/json,application/zip").setIncludeFolders(false).setMode(picker.DocsViewMode.LIST);
       if (fileIds.length) v.setFileIds(fileIds.join(","));
       else if (owned === false) v.setOwnedByMe(false);
       return v;
     };
     let builder = new picker.PickerBuilder()
-      .setTitle(fileIds.length ? "Open the experiment shared with you" : "Choose AntibiogramJ experiments (.antibiogramj.json)")
+      .setTitle(fileIds.length ? "Open the experiment shared with you" : "Choose AntibiogramJ experiments (.antibiogramj.json or .zip)")
       .setOAuthToken(token).setDeveloperKey(API_KEY).setAppId(APP_ID).setOrigin(window.location.origin)
       .enableFeature(picker.Feature.MULTISELECT_ENABLED)
       .setCallback((d) => {

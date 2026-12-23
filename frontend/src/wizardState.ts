@@ -5,6 +5,18 @@ import type { Breakpoint, Circle } from "./api";
 
 export interface Disk extends Circle { id: string }
 
+/** The highest number among the disk ids ("d12"): new ones continue after it. */
+export const lastDiskNumber = (disks: Disk[]) => Math.max(0, ...disks.map((d) => Number(/^d(\d+)$/.exec(d.id)?.[1] ?? 0)));
+
+/** A draft of the wizard, adapted to what still exists: without its antibiogram it starts at the first step, and
+ *  the disks of a deleted antibiotic must be given another one. */
+export function usableDraft<T extends { step: number; target: "new" | number; antibioticIds: (number | null)[] }>(
+  s: T, antibiogramIds: number[], knownAntibiotic: (id: number) => boolean): T {
+  if (s.target !== "new" && !antibiogramIds.includes(s.target)) return { ...s, target: "new", step: 0 };
+  const antibioticIds = s.antibioticIds.map((id) => (id !== null && knownAntibiotic(id) ? id : null));
+  return { ...s, antibioticIds, step: antibioticIds.includes(null) ? Math.min(s.step, 3) : s.step };
+}
+
 /** The antibiotic of a disk, with the position where the disk was then. */
 export interface Choice { antibiotic_id: number | null; cx: number; cy: number }
 /** By disk id: disks can be deleted, added or detected again, so their place in the list identifies nothing. */

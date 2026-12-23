@@ -443,6 +443,8 @@ export default function HelpPage() {
 
           <section id="data" className="card">
             <h2>Where your data is</h2>
+            <p>If you reload or leave the page in the middle of an analysis, open <b>Add plate</b> in the same experiment
+              and click <b>Continue it</b>. The unfinished analysis is kept only in this browser, for up to 30 days.</p>
             {MODE === "browser" ? (
               <>
                 <p>This version runs entirely in your browser: images are analysed on your computer and there is no
@@ -451,8 +453,8 @@ export default function HelpPage() {
                   only to your own Google Drive, and only if you connect it (see <a href="#drive" onClick={go("drive")}>Google
                   Drive and phone</a>).</p>
                 <ul>
-                  <li><b>Back up</b> (Experiments page) saves everything to a .json file. Do it regularly, or save to Google Drive.</li>
-                  <li><b>Restore</b> adds the experiments of a backup file; use it to move your data to another computer or browser.</li>
+                  <li><b>Back up</b> (Experiments page) saves everything to a .zip file. Do it regularly, or save to Google Drive.</li>
+                  <li><b>Restore</b> adds the experiments of a backup file (.zip, or .json from earlier versions); use it to move your data to another computer or browser.</li>
                   <li>Clearing the browsing data / site data, using a private window, or uninstalling the browser deletes
                     the data. Some browsers may also evict storage when the disk is almost full.</li>
                 </ul>

@@ -1,5 +1,5 @@
 // Synchronisation of experiments through Google Drive (browser version). Each experiment is one file in
-// AntibiogramJ/Sync, in the backup format, found by the experiment's uid (appProperties aj=sync, uid, hash).
+// AntibiogramJ/Sync, in a backup format (backupFile.ts), found by the experiment's uid (appProperties aj=sync, uid, hash).
 // The same Google account sees the same files on every computer (scope drive.file: the files were created by the
 // app); other people see them only when they are shared with them and opened with the Google Picker.
 //
@@ -12,9 +12,14 @@
 //   * deleted here by the user and unchanged in Drive -> the file becomes a tombstone (small file, deleted=1) so that the other
 //     computers delete it too; an experiment edited elsewhere is never deleted (the edit wins and it comes back);
 //   * missing here but not deleted by the user (the browser lost its database) -> downloaded again.
+// Drive has no conditional update, so two computers can upload at the same moment and the last one overwrites the
+// other without knowing. Each file therefore carries the hashes of its previous versions (historyProps): when the
+// version this browser synced is not among them, it was overwritten, and it is treated as a conflict (or, if the
+// overwriting was a deletion, the experiment comes back).
 // An experiment that is changed here while the sync runs is left alone until the next one (LocalChangedError).
 // No imports of DOM or IndexedDB code: scripts/test-drive.mts runs it in Node with a fake Drive and a fake store.
 
+import { backupExtension } from "./backupFile.ts";
 import { DriveClient, DriveError, quote, type DriveFile } from "./drive.ts"; // with ".ts": also run by Node
 
 // ------------------------------------------------------------------ content hash
@@ -148,10 +153,39 @@ export function listSyncFiles(c: DriveClient, uid?: string): Promise<DriveFile[]
     "createdTime");
 }
 
-const props = (uid: string, name: string, hash: string) =>
-  ({ aj: "sync", uid, name: short(name), hash, deleted: "0" });
+/** The versions a file went through, oldest first: the first 8 characters of their hashes, 15 in each property
+ *  (Drive allows 124 bytes per property). The 150 latest are kept. */
+const HISTORY_KEYS = ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"], PER_KEY = 15, CHARS = 8;
 
-const fileName = (name: string) => `${safeName(name)}.antibiogramj.json`;
+const historyProps = (versions: string[]) => {
+  const text = versions.slice(-HISTORY_KEYS.length * PER_KEY).join("");
+  return Object.fromEntries(HISTORY_KEYS.map((k, i) => [k, text.slice(i * PER_KEY * CHARS, (i + 1) * PER_KEY * CHARS)]));
+};
+
+/** The history of a file, or null if its current version was written by an app that does not keep it. */
+function historyOf(f: DriveFile): string[] | null {
+  const p = f.appProperties ?? {};
+  if (p.vhash === undefined || p.vhash !== p.hash) return null;
+  return HISTORY_KEYS.map((k) => p[k] ?? "").join("").match(new RegExp(`.{${CHARS}}`, "g")) ?? [];
+}
+
+/** Whether the file does not come from the version this browser synced: someone overwrote it without seeing it. */
+function overwritten(f: DriveFile, synced: SyncedRecord): boolean {
+  const h = historyOf(f);
+  return h !== null && !h.includes(synced.hash.slice(0, CHARS));
+}
+
+/** The properties of a new version of a file; ``from``: the file it replaces, or the hash of a version before it. */
+const props = (uid: string, name: string, hash: string, from?: DriveFile | string) => {
+  const before = !from ? [] : typeof from === "string" ? [from.slice(0, CHARS)]
+    : historyOf(from) ?? (from.appProperties?.hash ? [from.appProperties.hash.slice(0, CHARS)] : []);
+  return { aj: "sync", uid, name: short(name), hash, deleted: "0", vhash: hash, ...historyProps(hash ? [...before, hash.slice(0, CHARS)] : before) };
+};
+
+const CHANGING = "It was being changed in Google Drive at the same time; it will be synced again.";
+
+const fileName = (name: string, content: Blob) => `${safeName(name)}${backupExtension(content)}`;
+const typeOf = (content: Blob) => content.type || "application/json";
 
 /** Errors that stop the whole sync (the next attempt will retry everything). */
 const fatal = (e: unknown) => e instanceof DriveError && ["auth", "offline", "rateLimit", "quota"].includes(e.kind);
@@ -202,7 +236,7 @@ async function syncPass(c: DriveClient, folder: string, store: LocalStore, state
       } else if (L && !R) {
         // New here, or its file was removed from Drive (or is no longer shared with us): (re)create it.
         const { blob, hash } = await store.export(L.id);
-        const f = await c.upload({ name: fileName(L.name), parents: [folder], mimeType: "application/json", appProperties: props(uid, L.name, hash) }, blob);
+        const f = await c.upload({ name: fileName(L.name, blob), parents: [folder], mimeType: typeOf(blob), appProperties: props(uid, L.name, hash, S?.hash) }, blob);
         link(hash, f.id);
         event("uploaded");
       } else if (!L && R && !info!.deleted) {
@@ -218,9 +252,11 @@ async function syncPass(c: DriveClient, folder: string, store: LocalStore, state
           delete state[uid];
           event("unlinked");
         } else {
+          const latest = await c.get(R.id);
+          if (syncInfo(latest)?.hash !== info!.hash) { result.errors.push({ name, message: CHANGING }); continue; }
           const tomb = { format: "antibiogramj-deleted", version: 1, uid, name: info!.name, deleted_at: now.toISOString(), device: opts.device };
           await c.update(R.id, new Blob([JSON.stringify(tomb)], { type: "application/json" }), "application/json", {
-            name: `${safeName(info!.name)} (deleted).antibiogramj.json`, appProperties: { ...props(uid, info!.name, ""), deleted: "1" },
+            name: `${safeName(info!.name)} (deleted).antibiogramj.json`, appProperties: { ...props(uid, info!.name, "", latest), deleted: "1" },
           });
           delete state[uid];
           opts.deleted.delete(uid);
@@ -234,30 +270,30 @@ async function syncPass(c: DriveClient, folder: string, store: LocalStore, state
           await store.detach(L.id, L.name);
           delete state[uid];
           event("detached");
-        } else if (S && L.hash === (S.local ?? S.hash)) {
+        } else if (S && L.hash === (S.local ?? S.hash) && !overwritten(R, S)) {
           await store.remove(L.id, L.hash);
           delete state[uid];
           event("deleted");
         } else {
-          // Deleted elsewhere but edited here (or never synced here): the edit wins, the experiment comes back.
+          // Deleted elsewhere but edited here (or never synced here, or deleted without seeing the edit sent from here): the edit wins, the experiment comes back.
           const { blob, hash } = await store.export(L.id);
-          await c.update(R.id, blob, "application/json", { name: fileName(L.name), appProperties: props(uid, L.name, hash) });
+          await c.update(R.id, blob, typeOf(blob), { name: fileName(L.name, blob), appProperties: props(uid, L.name, hash, R) });
           link(hash, R.id);
           event("restored");
         }
       } else if (L && R) {
         if (L.hash === info!.hash) { link(L.hash, R.id); continue; }
-        const localChanged = !S || L.hash !== (S.local ?? S.hash), remoteChanged = !S || info!.hash !== S.hash;
+        const remoteChanged = !S || info!.hash !== S.hash;
+        // The version sent from here counts as a local change if it was overwritten by someone who did not see it.
+        const localChanged = !S || L.hash !== (S.local ?? S.hash) || (remoteChanged && overwritten(R, S));
         const canEdit = R.capabilities?.canEdit !== false;
         if (!localChanged && !remoteChanged) continue;
         if (localChanged && !remoteChanged && canEdit) {
           const { blob, hash } = await store.export(L.id);
-          // Drive has no conditional update: check just before writing that nobody wrote it since the listing.
-          if (syncInfo(await c.get(R.id))?.hash !== info!.hash) {
-            result.errors.push({ name, message: "It was being changed in Google Drive at the same time; it will be synced again." });
-            continue;
-          }
-          await c.update(R.id, blob, "application/json", { name: fileName(L.name), appProperties: props(uid, L.name, hash) });
+          // Check just before writing that nobody wrote it since the listing.
+          const latest = await c.get(R.id);
+          if (syncInfo(latest)?.hash !== info!.hash) { result.errors.push({ name, message: CHANGING }); continue; }
+          await c.update(R.id, blob, typeOf(blob), { name: fileName(L.name, blob), appProperties: props(uid, L.name, hash, latest) });
           link(hash, R.id);
           event("uploaded");
         } else if (!localChanged) {
