@@ -291,6 +291,13 @@ export default function HelpPage() {
               reported after the expert rules, and the expert-system messages. <b>Export to Excel</b> downloads an .xlsx
               workbook with all the measurements of the experiment. <b>Edit</b> changes the organism data of an
               antibiogram; plates, antibiograms and experiments can be deleted.</p>
+            <h3 id="report">Print a report</h3>
+            <p><b>Print report</b>, in the experiment view, prepares one sheet per antibiogram, and <b>Report</b> that of a single
+              one. <b>Print or save as PDF</b> opens the print dialog of the browser: choose “Save as PDF” to get a file. It has the
+              category to report after the expert rules, and numbered notes with everything that limits a result. The box “Check
+              before using this report” lists what you should solve first. A disk printed with another content than that of the
+              breakpoint (such as CTX 30 with the breakpoint of CTX 5) is reported without category. For a quality-control strain
+              the zones are compared with their ranges.</p>
             <h3 id="whonet">Export to WHONET</h3>
             <p><b>Export to WHONET…</b>, in the experiment view, makes a file with one row per isolate and its zone diameters for
               WHONET, the surveillance software of the WHO. It first lists what is missing: give the <b>specimen date</b> and

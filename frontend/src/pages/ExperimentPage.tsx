@@ -89,6 +89,7 @@ export default function ExperimentPage() {
         </div>
         <div className="actions">
           <Link className="button primary" to={`/experiments/${exp.id}/add-plate`}>Add plate</Link>
+          {measurements.length > 0 && <Link className="button" to={`/experiments/${exp.id}/report`}>Print report</Link>}
           <button onClick={() => api.exportExperiment(exp.id, exp.name).then(download).catch((e) => setError(e.message))}>Export to Excel</button>
           {measurements.length > 0 && <button onClick={() => setWhonet(!whonet)}>Export to WHONET…</button>}
           {measurements.length > 0 && <button onClick={() => setReinterpreting(!reinterpreting)}>Reinterpret with…</button>}
@@ -134,6 +135,7 @@ export default function ExperimentPage() {
               {a.comments && <p>{a.comments}</p>}
             </div>
             <div className="actions">
+              {rows.length > 0 && <Link className="button small" to={`/experiments/${exp.id}/report?antibiogram=${a.id}`}>Report</Link>}
               <button className="small" onClick={() => setEditing(a.id)}>Edit</button>
               <button className="danger ghost small" onClick={() => removeAntibiogram(a)}>Delete antibiogram</button>
             </div>

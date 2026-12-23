@@ -41,7 +41,7 @@ export function diskField(m: Pick<Measurement, "antibiotic" | "printed_content">
 }
 
 // Disks also sold with another content (the usual one with CLSI), so an unread content may not be that of the catalogue.
-const OTHER_CONTENTS = new Set(["Cefotaxime", "Ceftazidime", "Ceftazidime-avibactam", "Piperacillin", "Piperacillin-tazobactam",
+export const OTHER_CONTENTS = new Set(["Cefotaxime", "Ceftazidime", "Ceftazidime-avibactam", "Piperacillin", "Piperacillin-tazobactam",
   "Nitrofurantoin", "Linezolid", "Vancomycin", "Benzylpenicillin"]);
 
 const sign = (result: string | undefined) => (result === "positive" ? "+" : result === "negative" ? "-" : "");

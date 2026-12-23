@@ -11,6 +11,7 @@ import HelpPage from "./pages/HelpPage";
 import EditPlatePage from "./pages/EditPlatePage";
 import PlatePage from "./pages/PlatePage";
 import AntibioticsPage from "./pages/AntibioticsPage";
+import ReportPage from "./pages/ReportPage";
 import WizardPage from "./pages/WizardPage";
 // Google Drive, phone capture and inbox (browser build only; empty in the server build).
 import { CapturePage, DriveStatus, InboxPage, initCloud } from "virtual:browser-ui";
@@ -94,6 +95,7 @@ export default function App() {
           <Route path="/" element={<ExperimentsPage />} />
           <Route path="/experiments/:id" element={<ExperimentPage />} />
           <Route path="/experiments/:id/add-plate" element={<WizardPage />} />
+          <Route path="/experiments/:id/report" element={<ReportPage />} />
           <Route path="/plates/:id" element={<PlatePage />} />
           <Route path="/plates/:id/edit" element={<EditPlatePage />} />
           <Route path="/antibiotics" element={<AntibioticsPage />} />

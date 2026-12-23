@@ -36,6 +36,7 @@ It comes in two flavours built from the same React frontend:
 | Expert-rules system (stub: intrinsic resistance, exceptional phenotypes, interpretive rules) | **EUCAST expert system** and **resistance phenotypes** (ESBL, AmpC, carbapenemases MBL/KPC/OXA-48-like, MRSA) with combination disks, and a **manual ESBL decision** (confirmed / not an ESBL producer, with a reason) that overrides the automatic result (see below) |
 | – | **Quality control** with the EUCAST QC strains (QC Tables v 16.0) and **photo quality checks** (see below) |
 | – | **Reinterpretation** of an experiment with another standard or version, keeping the original results (see below) |
+| – | **Printable report** of each antibiogram, to print or save as PDF |
 | – | **Export to WHONET** with the zone diameters, for surveillance ([docs/whonet.md](docs/whonet.md)) |
 | – | **Custom antibiotics** with breakpoints of the lab (manual or Excel import), **blank disks**, and the same antibiotic on several disks (see below) |
 | Desktop only | **Phones and tablets**: touch editing (pinch-zoom, larger handles), camera capture, compact layout; the browser version installs as an app (PWA) and works offline |
