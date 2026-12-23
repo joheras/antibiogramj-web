@@ -24,6 +24,7 @@ from ..config import settings
 from ..cv import processing as cvp
 from ..cv import quality
 from ..db import get_db
+from ..cv.zones import measure_zones
 from ..identify import identify_disks
 from ..models import Antibiotic, Family, Standard, Upload, User
 from ..schemas import (BreakpointOut, CircleIO, DisksOut, HaloResult, HalosIn, HalosOut, IdentifyIn,
@@ -159,15 +160,14 @@ def halos(upload_id: str, body: HalosIn, db: Session = Depends(get_db), user: Us
 
     scale = px_per_mm(body.disks, body.disk_mm)
     brightness = cvp.brightness_channel(image)
-    global_mean = float(brightness.mean())
+    zones = measure_zones(brightness, [cvp.Circle(d.cx, d.cy, d.r) for d in body.disks])
     results = []
-    for disk, antibiotic_id in zip(body.disks, body.antibiotic_ids):
-        halo = cvp.detect_halo(brightness, cvp.Circle(disk.cx, disk.cy, disk.r), global_mean)
+    for zone, antibiotic_id in zip(zones, body.antibiotic_ids):
         candidates = breakpoint_candidates(db, standard.id, body.family_id, antibiotics[antibiotic_id])
         chosen = pick_breakpoint(candidates, antibiotics[antibiotic_id].name, family.name, body.genus, body.species,
                                  body.indication)
-        diameter = diameter_mm(halo.r, scale)
-        results.append(HaloResult(halo_r=round(halo.r, 2), diameter_mm=diameter,
+        diameter = diameter_mm(zone.r, scale)
+        results.append(HaloResult(halo_r=round(zone.r, 2), diameter_mm=diameter, review=zone.review,
                                   breakpoints=[BreakpointOut.model_validate(b) for b in candidates],
                                   breakpoint_id=chosen.id if chosen else None,
                                   category=categorise(diameter, chosen, standard)))

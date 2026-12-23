@@ -241,6 +241,11 @@ export default function HelpPage() {
               If the yellow circle does not follow the edge of the zone, drag its handle or use the slider / number field.
               A zone equal to the disk (6 mm) means there is no inhibition.</p>
             <ul>
+              <li><b>Review</b>: the edge of the zone is not clear (reflections, zones that merge or thin growth). The disk has
+                no category, and the plate cannot be saved, until you adjust the zone or press <b>Confirm this zone</b>.
+                Photos taken from above, without reflections, on a dark background need fewer reviews.</li>
+              <li><b>Disk diameter</b> (previous steps): the scale of the photo comes from the disks. Measure one with a caliper: if
+                they are 6.4 mm instead of 6 mm, every zone is read 6 % short.</li>
               <li><b>Breakpoint</b>: when the standard has several (e.g. meningitis / other indications, iv / oral), choose the right one.
                 The one for the species is preselected; <b>choose</b> in the list means that it depends on a species that was not given.
                 Give the <b>indication</b> (e.g. uncomplicated UTI) to use its breakpoint.</li>

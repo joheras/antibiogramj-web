@@ -6,6 +6,7 @@ import cvModule from "@techstark/opencv-js";
 import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
 import UTIF from "utif";
 import * as C from "./cv";
+import { measureZones, type Zone } from "./zones";
 import { DiskReader, type LexiconEntry, type OcrReading } from "./ocr";
 
 export interface Annotation { disk: C.Circle; halo_r: number; code: string; category: string; s_r: number | null; r_r: number | null }
@@ -245,11 +246,11 @@ const commands = {
     return out;
   },
 
-  async halos(args: { uploadId: string; disks: C.Circle[] }) {
+  async halos(args: { uploadId: string; disks: C.Circle[] }): Promise<Zone[]> {
     const img = working(args.uploadId);
-    const bright = C.brightness(img);
-    const mean = C.meanOf(bright);
-    return args.disks.map((d) => Math.round(C.detectHalo(bright, img.width, img.height, d, mean).r * 100) / 100);
+    const { cv } = await loadCv();
+    return measureZones(cv, C.brightness(img), img.width, img.height, args.disks)
+      .map((z) => ({ ...z, r: Math.round(z.r * 100) / 100 }));
   },
 
   /** Annotated image of a saved plate (reinterpretation with another standard). */

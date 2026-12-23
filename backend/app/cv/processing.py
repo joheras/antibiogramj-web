@@ -167,58 +167,10 @@ def keep_only_letters(image: np.ndarray) -> np.ndarray:
     return cv2.bitwise_and(image, candidates)
 
 
-# ----------------------------------------------------------------- halo detection
+# --------------------------------------------------------- brightness (zones: zones.py)
 def brightness_channel(image: np.ndarray) -> np.ndarray:
     """ImageJ HSB brightness == HSV value == max(R, G, B)."""
     return image.max(axis=2)
-
-
-def detect_halo(brightness: np.ndarray, disk: Circle, global_mean: float | None = None,
-                step: int = 5, max_iter: int = 50) -> Circle:
-    """Inhibition-zone detection (Processing.haloDetection, the one used by step4_1).
-
-    Starting at the disk border, rings of ``step`` px are grown outwards. The
-    mean brightness of each ring (restricted to the inner area of the plate) is
-    compared with the previous ring; a jump of more than 2 grey levels marks
-    the border between the inhibition zone (dark, translucent agar) and the
-    bacterial lawn. If the very first ring is already much brighter than the
-    image mean, there is no inhibition zone and the disk itself is returned.
-
-    Difference with the original: the first ring starts 5 % of the radius away
-    from the disk border, so the blurred white edge of the disk is not mistaken
-    for bacterial growth (this missed clear halos, e.g. AK in tests/images/4).
-    """
-    h, w = brightness.shape
-    if global_mean is None:
-        global_mean = float(brightness.mean())
-
-    # Plate border mask (Processing.intersectWithBorder): OvalRoi(0.05m, 0.05m, 0.85m, 0.85m)
-    m = min(h, w)
-    plate = np.zeros((h, w), np.uint8)
-    cv2.ellipse(plate, (int(0.05 * m + 0.425 * m), int(0.05 * m + 0.425 * m)),
-                (int(0.425 * m), int(0.425 * m)), 0, 0, 360, 255, -1)
-
-    yy, xx = np.ogrid[:h, :w]
-    dist2 = (xx - disk.cx) ** 2 + (yy - disk.cy) ** 2
-    plate_bool = plate > 0
-
-    r = disk.r * 1.05
-    old_mean = 0.0
-    for i in range(max_iter):
-        ring = (dist2 >= r * r) & (dist2 < (r + step) ** 2) & plate_bool
-        if not ring.any():
-            break
-        mean2 = float(brightness[ring].mean())
-        if i == 0:
-            old_mean = mean2
-            if global_mean + 20 < mean2:
-                return Circle(disk.cx, disk.cy, disk.r)
-        elif mean2 - old_mean > 2:
-            # The original steps back one ring once the jump is found.
-            return Circle(disk.cx, disk.cy, max(disk.r, r - step))
-        r += step
-        old_mean = mean2
-    return Circle(disk.cx, disk.cy, r)
 
 
 # ---------------------------------------------------------------------- render

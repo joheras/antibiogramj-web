@@ -29,6 +29,8 @@ export interface Reading {
   microcolonies: boolean;
   interpretation: string;
   checked: boolean;
+  /** The zone could not be measured reliably: no category until the user adjusts or confirms it. */
+  review: boolean;
   /** The disk, antibiotic, scale and organism (family, genus and species) it was measured with. */
   of: { disk: Disk; antibiotic_id: number; px_per_mm: number; organism: string };
 }
@@ -41,9 +43,9 @@ export function keepReadings(fresh: Reading[], previous: Reading[]): Reading[] {
     const p = before.get(r.of.disk.id), a = r.of.disk, b = p?.of.disk;
     if (!p || !b || a.cx !== b.cx || a.cy !== b.cy || a.r !== b.r) return r;
     if (p.of.antibiotic_id !== r.of.antibiotic_id || p.of.organism !== r.of.organism)
-      return { ...r, halo_r: p.halo_r, microcolonies: p.microcolonies, interpretation: p.interpretation };
+      return { ...r, halo_r: p.halo_r, review: p.review, microcolonies: p.microcolonies, interpretation: p.interpretation };
     const sameScale = Math.abs(p.of.px_per_mm / r.of.px_per_mm - 1) < 0.001;
-    return { ...r, halo_r: p.halo_r, breakpoint_id: p.breakpoint_id, categoryOverride: sameScale ? p.categoryOverride : null,
+    return { ...r, halo_r: p.halo_r, review: p.review, breakpoint_id: p.breakpoint_id, categoryOverride: sameScale ? p.categoryOverride : null,
       microcolonies: p.microcolonies, interpretation: p.interpretation, checked: p.checked && sameScale };
   });
 }

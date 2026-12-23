@@ -148,10 +148,14 @@ def test_full_analysis_flow(alice, bob):
             "standard_id": eucast["id"], "disk_mm": 6}
     halos = alice.post(f"/api/analysis/uploads/{uid}/halos", json=body).json()
     assert len(halos["results"]) == 7
+    assert all(isinstance(h["review"], bool) for h in halos["results"])
     by_name = {antibiotics[i]["name"]: h for i, h in zip(ids, halos["results"])}
-    assert by_name["Cefoxitin"]["diameter_mm"] > 15
-    assert by_name["Cefoxitin"]["category"] == "Resistant"  # EUCAST 6.0 screen: S >= 19 mm
-    assert by_name["Chloramphenicol"]["category"] == "Susceptible"  # ~22.8 mm, S >= 17
+    # Measured by hand on this isolate (E. coli C7825): 21, 25, 18 and 11 mm.
+    for name, manual in (("Cefoxitin", 21), ("Chloramphenicol", 25), ("Ceftazidime", 18), ("Cefotaxime", 11)):
+        assert abs(by_name[name]["diameter_mm"] - manual) <= 2, name
+    assert by_name["Cefotaxime"]["review"] and not by_name["Cefoxitin"]["review"]  # colonies inside a small zone
+    assert by_name["Cefoxitin"]["category"] == "Susceptible"  # EUCAST screen: S >= 19 mm
+    assert by_name["Chloramphenicol"]["category"] == "Susceptible"  # S >= 17
     assert by_name["Ampicillin"]["category"] == "Resistant"  # no zone, S >= 14
 
     # 6. save the plate (with a manual correction of one halo)

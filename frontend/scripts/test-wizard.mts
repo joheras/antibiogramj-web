@@ -17,15 +17,17 @@ assert.deepEqual(keepChoices([disk("a", 100)], [2], choices), [2]);
 assert.deepEqual(keepChoices([disk("a", 3)], [9], choices), [1], "a small adjustment keeps the choice");
 
 const reading = (d: Disk, antibiotic_id: number, o: Partial<Reading> = {}, px_per_mm = 5): Reading => ({
-  halo_r: 40, breakpoints: [], breakpoint_id: antibiotic_id * 10, categoryOverride: null, microcolonies: false, interpretation: "",
+  halo_r: 40, review: true, breakpoints: [], breakpoint_id: antibiotic_id * 10, categoryOverride: null, microcolonies: false, interpretation: "",
   checked: false, of: { disk: d, antibiotic_id, px_per_mm, organism: "x|y|z" }, ...o });
-const reviewed = disks.map((d, i) => reading(d, i + 1, { halo_r: 55, breakpoint_id: 99, categoryOverride: "Resistant", checked: true, interpretation: "ok" }));
+const reviewed = disks.map((d, i) => reading(d, i + 1, { halo_r: 55, breakpoint_id: 99, categoryOverride: "Resistant", checked: true, review: false, interpretation: "ok" }));
 const again = (ds: Disk[], ids: number[], scale = 5) => keepReadings(ds.map((d, i) => reading(d, ids[i], {}, scale)), reviewed);
 
 for (const r of again(disks, [1, 2, 3])) assert.deepEqual([r.halo_r, r.breakpoint_id, r.categoryOverride, r.checked], [55, 99, "Resistant", true]);
 const [same, other] = again(disks, [1, 7, 3]);
 assert.equal(same.checked, true);
 assert.deepEqual([other.halo_r, other.breakpoint_id, other.categoryOverride, other.checked], [55, 70, null, false], "another antibiotic: only the zone is kept");
+assert.deepEqual(again(disks, [1, 7, 3]).map((r) => r.review), [false, false, false], "a confirmed zone needs no other review");
+assert.equal(again([disk("a", 1), disks[1], disks[2]], [1, 2, 3])[0].review, true, "a moved disk is reviewed again");
 assert.equal(again([disk("a", 1), disks[1], disks[2]], [1, 2, 3])[0].halo_r, 40, "a moved disk is measured again");
 assert.deepEqual(again(disks, [1, 2, 3], 6).map((r) => [r.halo_r, r.checked, r.categoryOverride]), Array(3).fill([55, false, null]), "another scale: check again");
 const epidermidis = keepReadings([reading(disks[0], 1, { of: { disk: disks[0], antibiotic_id: 1, px_per_mm: 5, organism: "x|y|epidermidis" } })], reviewed)[0];

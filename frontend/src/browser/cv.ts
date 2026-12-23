@@ -367,49 +367,6 @@ export function brightness(img: Rgb): Uint8Array {
   return out;
 }
 
-export function meanOf(values: Uint8Array): number {
-  let s = 0;
-  for (let i = 0; i < values.length; i++) s += values[i];
-  return s / values.length;
-}
-
-/** Inhibition-zone detection (Processing.haloDetection); see processing.py::detect_halo. */
-export function detectHalo(bright: Uint8Array, w: number, h: number, disk: Circle, globalMean: number,
-                           step = 5, maxIter = 50): Circle {
-  const m = Math.min(w, h);
-  const pc = Math.trunc(0.05 * m + 0.425 * m), pr = Math.trunc(0.425 * m); // plate mask (ellipse == circle)
-  let r = disk.r * 1.05;
-  let oldMean = 0;
-  for (let i = 0; i < maxIter; i++) {
-    const outer = r + step;
-    const x0 = Math.max(0, Math.floor(disk.cx - outer)), x1 = Math.min(w - 1, Math.ceil(disk.cx + outer));
-    const y0 = Math.max(0, Math.floor(disk.cy - outer)), y1 = Math.min(h - 1, Math.ceil(disk.cy + outer));
-    let sum = 0, count = 0;
-    const r2 = r * r, o2 = outer * outer;
-    for (let y = y0; y <= y1; y++) {
-      const dy = y - disk.cy, py = y - pc;
-      for (let x = x0; x <= x1; x++) {
-        const dx = x - disk.cx, d2 = dx * dx + dy * dy;
-        if (d2 >= r2 && d2 < o2) {
-          const px = x - pc;
-          if (px * px + py * py <= pr * pr) { sum += bright[y * w + x]; count++; }
-        }
-      }
-    }
-    if (count === 0) break;
-    const mean2 = sum / count;
-    if (i === 0) {
-      oldMean = mean2;
-      if (globalMean + 20 < mean2) return { ...disk };
-    } else if (mean2 - oldMean > 2) {
-      return { cx: disk.cx, cy: disk.cy, r: Math.max(disk.r, r - step) };
-    }
-    r += step;
-    oldMean = mean2;
-  }
-  return { cx: disk.cx, cy: disk.cy, r };
-}
-
 // ------------------------------------------------------------- photo quality
 /* Photo quality checks right after the upload; see backend/app/cv/quality.py (same algorithm,
  * thresholds and rounding). */

@@ -380,6 +380,7 @@ class HalosIn(BaseModel):
 class HaloResult(BaseModel):
     halo_r: float
     diameter_mm: float
+    review: bool  # the edge is not clear: the user must adjust or confirm the zone
     breakpoints: list[BreakpointOut]
     breakpoint_id: int | None
     category: str

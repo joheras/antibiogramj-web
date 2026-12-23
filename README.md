@@ -252,6 +252,24 @@ every auto-accepted reading is right, and with the templates as fallback 27/28 a
 alternatives and the numbers are in [docs/disk-reading.md](docs/disk-reading.md); prototypes in
 `research/disk_reading/`.
 
+
+### Measurement of the zones
+
+`backend/app/cv/zones.py` and `frontend/src/browser/zones.ts` (same algorithm) take two readings around every disk: the
+radius where the brightness rises most, and the radius where most directions change from clear agar to lawn. When the edge
+is weak or the readings disagree, the disk is marked **review**: it has no category, and the plate cannot be saved,
+until the user adjusts or confirms the zone. Saved plates do not change; a photo analysed again can give other diameters.
+
+| Images not marked for review | Disks | Within 2 mm | Mean error |
+|---|---|---|---|
+| 12 phone photos measured by hand (6.4 mm disks; also used to design the method) | 51 of 103 | 82 % | 1.0 mm |
+
+The former algorithm had 15 % within 2 mm and a mean error of 9.7 mm in the 103 disks. The other half of the disks of these
+photos is marked for review, mostly because of reflections and merged zones. This is not a clinical validation.
+
+The scale comes from the disk diameter given by the user (6 mm by default): measure a disk with a caliper.
+`backend/scripts/benchmark_zones.py` measures the error with synthetic plates or with a CSV of known diameters.
+
 ## Development
 
 ```bash

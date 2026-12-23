@@ -79,7 +79,8 @@ export interface QualityMetrics {
 export interface PhotoQuality { warnings: string[]; metrics: QualityMetrics }
 export interface UploadResult { upload_id: string; width: number; height: number; plate: Circle | null; quality: PhotoQuality }
 export interface HaloResult {
-  halo_r: number; diameter_mm: number; breakpoints: Breakpoint[]; breakpoint_id: number | null; category: string;
+  /** review: the edge of the zone is not clear, so the user must adjust or confirm it. */
+  halo_r: number; diameter_mm: number; review: boolean; breakpoints: Breakpoint[]; breakpoint_id: number | null; category: string;
 }
 export interface BacteriaIn {
   family_id: number; genus: string; species: string; strain: string; sample: string; comments: string; qc_strain: string;

@@ -16,9 +16,10 @@ sys.path.insert(0, str(BACKEND))
 from app.cv import quality  # noqa: E402
 from app.cv.codes import Entry  # noqa: E402
 from app.cv.matching import Template, best_match, descriptors  # noqa: E402
-from app.cv.processing import (brightness_channel, crop, detect_disks, detect_halo, detect_plate,  # noqa: E402
-                               disk_crop, enhance_contrast)
+from app.cv.processing import (brightness_channel, crop, detect_disks, detect_plate, disk_crop,  # noqa: E402
+                               enhance_contrast)
 from app.cv.reading import DiskReader  # noqa: E402
+from app.cv.zones import measure_zones  # noqa: E402
 
 FRONTEND = BACKEND.parent / "frontend"
 
@@ -32,7 +33,7 @@ s = 1600 / max(c.shape[:2])
 c = enhance_contrast(cv2.resize(c, (round(c.shape[1] * s), round(c.shape[0] * s)), interpolation=cv2.INTER_AREA))
 disks = detect_disks(c)
 b = brightness_channel(c)
-mean = float(b.mean())
+zones = measure_zones(b, disks)
 # OCR with the lexicon the browser gets (catalog.json, written by export_catalog.py).
 lexicon_rows = json.loads((FRONTEND / "src" / "browser" / "catalog.json").read_text())["disk_codes"]["lexicon"]
 lexicon = tuple(Entry(e["name"], e["letters"], e["content"]) for e in lexicon_rows)
@@ -43,7 +44,8 @@ reference = {
     "quality": photo,
     "disks": [d.as_dict() for d in disks],
     "legacy_ids": [best_match(disk_crop(c, d), templates)[0] for d in disks],
-    "halo_r": [round(detect_halo(b, d, mean).r, 2) for d in disks],
+    "halo_r": [round(z.r, 2) for z in zones],
+    "halo_review": [z.review for z in zones],
     "ocr": [{"codes": [c.entry.code for c in r.candidates], "confidence": [c.confidence for c in r.candidates],
              "free_text": r.free_text} for r in readings],
 }

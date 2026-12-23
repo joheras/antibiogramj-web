@@ -646,12 +646,12 @@ export const localApi: Api = {
     // The same antibiotic may be on several disks.
     if (data.antibiotic_ids.some((a) => !antibioticById.has(a))) throw invalid("Unknown antibiotic");
     const scale = pxPerMm(data.disks, data.disk_mm);
-    const radii = await call("halos", { uploadId: id, disks: data.disks });
-    const results: HaloResult[] = radii.map((haloR, i) => {
+    const zones = await call("halos", { uploadId: id, disks: data.disks });
+    const results: HaloResult[] = zones.map((zone, i) => {
       const candidates = breakpointsFor(standard.id, data.family_id, data.antibiotic_ids[i]);
       const chosen = pickBreakpoint(candidates, antibioticById.get(data.antibiotic_ids[i])!.name, isolateOf(data.family_id, data.genus, data.species, data.indication));
-      const diameter = diameterMm(haloR, scale);
-      return { halo_r: haloR, diameter_mm: diameter, breakpoints: candidates, breakpoint_id: chosen?.id ?? null,
+      const diameter = diameterMm(zone.r, scale);
+      return { halo_r: zone.r, diameter_mm: diameter, review: zone.review, breakpoints: candidates, breakpoint_id: chosen?.id ?? null,
         category: categorise(diameter, chosen, standard) };
     });
     return { px_per_mm: scale, results };

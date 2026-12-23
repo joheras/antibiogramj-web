@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import * as ort from "onnxruntime-web";
 import * as C from "../src/browser/cv.ts";
+import { measureZones } from "../src/browser/zones.ts";
 import { DiskReader, type LexiconEntry } from "../src/browser/ocr.ts";
 
 const require = createRequire(import.meta.url);
@@ -60,12 +61,13 @@ const s = 1600 / Math.max(c.width, c.height);
 c = C.enhanceContrast(C.resizeRgb(cv, c, Math.round(c.width * s), Math.round(c.height * s)));
 const disks = C.detectDisks(cv, c);
 if (disks.length !== ref.disks.length) failures.push(`disks: ${disks.length} vs ${ref.disks.length}`);
-const bright = C.brightness(c), mean = C.meanOf(bright);
+const zones = measureZones(cv, C.brightness(c), c.width, c.height, disks);
 disks.slice(0, ref.disks.length).forEach((d, i) => {
   for (const k of ["cx", "cy", "r"] as const) near(d[k], ref.disks[i][k], 2, `disk ${i}.${k}`);
   const id = C.bestMatch(cv, C.diskCrop(c, d)!, templates).antibioticId;
   if (id !== ref.legacy_ids[i]) failures.push(`disk ${i} antibiotic: ${id} vs ${ref.legacy_ids[i]}`);
-  near(C.detectHalo(bright, c.width, c.height, d, mean).r, ref.halo_r[i], 3, `disk ${i} halo`);
+  near(zones[i].r, ref.halo_r[i], 3, `disk ${i} halo`);
+  if (zones[i].review !== ref.halo_review[i]) failures.push(`disk ${i} review: ${zones[i].review} vs ${ref.halo_review[i]}`);
 });
 
 // OCR: same codes, in the same order, and nearly the same confidences as onnxruntime + OpenCV in Python.
