@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import type { Breakpoint, Standard } from "../src/api.ts";
-import { categorise, changedCase, roundMm, setByHand } from "../src/interpretation.ts";
+import { categorise, changedCase, nearBreakpoint, roundMm, setByHand } from "../src/interpretation.ts";
 
 const catalog = JSON.parse(fs.readFileSync(new URL("../src/browser/catalog.json", import.meta.url), "utf8"));
 const standard = (version: string): Standard => catalog.standards.find((s: Standard) => s.name === "EUCAST" && s.version === version);
@@ -22,6 +22,11 @@ assert.equal(categorise(21.4, aureus, eucast), "Resistant");
 assert.equal(categorise(21.6, null, eucast), "Not available");
 // CLSI operators (S >=, R <=): 13.4 mm is 13 mm.
 assert.equal(categorise(13.4, { ...aureus, susceptible: 19, resistant: 13 }, { susceptible_op: ">=", resistant_op: "<=" }), "Resistant");
+// Susceptible by less than 3 mm. The same cases as test_susceptible_close_to_the_breakpoint.
+const s19 = { ...aureus, susceptible: 19, resistant: 16 }, ops = { susceptible_op: ">=", resistant_op: "<" };
+assert.deepEqual([12, 18.4, 18.5, 21.4, 21.5, 30].map((d) => nearBreakpoint(d, s19, ops)), [false, false, true, true, false, false]);
+assert.deepEqual([19, 20, 22, 23].map((d) => nearBreakpoint(d, s19, { ...ops, susceptible_op: ">" })), [false, true, true, false]);
+assert.equal(nearBreakpoint(20, null, ops), false);
 // Results stored before the rounding are not taken for manual categories.
 assert.equal(setByHand({ category: "Resistant", diameter_mm: 21.6 }, aureus, eucast), false);
 assert.equal(setByHand({ category: "Susceptible", diameter_mm: 21.6 }, aureus, eucast), false);

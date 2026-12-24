@@ -17,6 +17,17 @@ export function categorise(diameter: number, bp: Breakpoint | null | undefined, 
   return "Intermediate";
 }
 
+export const NEAR_BREAKPOINT_MM = 3;
+
+/** Is it susceptible by less than NEAR_BREAKPOINT_MM? The error of the automatic measurement could hide a resistant
+ *  isolate, so the zone must be checked (near_breakpoint in backend/app/standards.py). */
+export function nearBreakpoint(diameter: number, bp: Breakpoint | null | undefined,
+  std: Pick<Standard, "susceptible_op" | "resistant_op">): boolean {
+  if (categorise(diameter, bp, std) !== "Susceptible") return false;
+  const s = bp!.susceptible!, first = std.susceptible_op === ">=" ? Math.ceil(s) : Math.floor(s) + 1; // smallest susceptible zone
+  return roundMm(diameter) < first + NEAR_BREAKPOINT_MM;
+}
+
 /** Was a stored category chosen by the user? Not if it is the automatic one, now or before the rounding. */
 export function setByHand(m: Pick<Measurement, "category" | "diameter_mm">, bp: Breakpoint | null | undefined,
   std: Pick<Standard, "susceptible_op" | "resistant_op">): boolean {

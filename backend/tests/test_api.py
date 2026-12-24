@@ -78,6 +78,17 @@ def test_categorisation_rules():
     assert categorise(20, None, eucast) == "Not available"
 
 
+def test_susceptible_close_to_the_breakpoint():
+    from app.models import Breakpoint, Standard
+    from app.standards import near_breakpoint
+    eucast = Standard(susceptible_op=">=", resistant_op="<")
+    bp = Breakpoint(available=True, susceptible=19, resistant=16)
+    # 18.4 is not susceptible; 18.5-21.4 is read as 19-21 mm
+    assert [near_breakpoint(d, bp, eucast) for d in (12, 18.4, 18.5, 21.4, 21.5, 30)] == [False, False, True, True, False, False]
+    assert [near_breakpoint(d, bp, Standard(susceptible_op=">", resistant_op="<")) for d in (19, 20, 22, 23)] == [False, True, True, False]
+    assert not near_breakpoint(20, None, eucast)
+
+
 def test_full_analysis_flow(alice, bob):
     standards = alice.get("/api/catalog/standards").json()
     default = standards[0]
@@ -155,6 +166,9 @@ def test_full_analysis_flow(alice, bob):
         assert abs(by_name[name]["diameter_mm"] - manual) <= 2, name
     assert by_name["Cefotaxime"]["review"] and not by_name["Cefoxitin"]["review"]  # colonies inside a small zone
     assert by_name["Cefoxitin"]["category"] == "Susceptible"  # EUCAST screen: S >= 19 mm
+    for h in halos["results"]:  # susceptible by less than 3 mm
+        limit = next((b["susceptible"] for b in h["breakpoints"] if b["id"] == h["breakpoint_id"]), None)
+        assert h["near_breakpoint"] == (h["category"] == "Susceptible" and int(h["diameter_mm"] + 0.5) < limit + 3)
     assert by_name["Chloramphenicol"]["category"] == "Susceptible"  # S >= 17
     assert by_name["Ampicillin"]["category"] == "Resistant"  # no zone, S >= 14
 

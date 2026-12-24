@@ -406,6 +406,7 @@ class HaloResult(BaseModel):
     halo_r: float
     diameter_mm: float
     review: bool  # the edge is not clear: the user must adjust or confirm the zone
+    near_breakpoint: bool  # susceptible by less than 3 mm with breakpoint_id: the user must adjust or confirm the zone
     breakpoints: list[BreakpointOut]
     breakpoint_id: int | None
     category: str

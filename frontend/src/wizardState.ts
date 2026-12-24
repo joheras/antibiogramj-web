@@ -1,7 +1,8 @@
 // What the wizard keeps of the user's work when going back and forward between its steps. Its imports need the
 // extension .ts: scripts/test-wizard.mts runs it in Node.
 import { pickBreakpoint, speciesStatus, type Isolate } from "./breakpointSpecies.ts";
-import type { Breakpoint, Circle, Identification } from "./api";
+import { nearBreakpoint } from "./interpretation.ts";
+import type { Breakpoint, Circle, Identification, Standard } from "./api";
 
 export interface Disk extends Circle { id: string }
 
@@ -43,8 +44,21 @@ export interface Reading {
   checked: boolean;
   /** The zone could not be measured reliably: no category until the user adjusts or confirms it. */
   review: boolean;
+  /** The user has adjusted or confirmed the zone (not in the drafts of older versions). */
+  confirmed?: boolean;
   /** The disk, antibiotic, scale and organism (family, genus and species) it was measured with. */
   of: { disk: Disk; antibiotic_id: number; px_per_mm: number; organism: string };
+}
+
+/** Diameter in mm, to the tenth. */
+export const readingMm = (r: Pick<Reading, "halo_r">, pxPerMm: number) => Math.round((20 * r.halo_r) / pxPerMm) / 10;
+
+/** Why the user must adjust or confirm the zone before it has a category: its edge is not clear, or it is so little
+ *  above the susceptible breakpoint chosen now that the error of the automatic measurement matters. */
+export function zoneDoubt(r: Reading, pxPerMm: number, std: Pick<Standard, "susceptible_op" | "resistant_op">): "edge" | "breakpoint" | null {
+  if (r.review) return "edge";
+  if ((r.confirmed ?? r.checked) || r.categoryOverride) return null;
+  return nearBreakpoint(readingMm(r, pxPerMm), r.breakpoints.find((b) => b.id === r.breakpoint_id), std) ? "breakpoint" : null;
 }
 
 /** The new readings, keeping the user's review of the disks that did not change. A disk with another antibiotic,
@@ -55,9 +69,9 @@ export function keepReadings(fresh: Reading[], previous: Reading[]): Reading[] {
     const p = before.get(r.of.disk.id), a = r.of.disk, b = p?.of.disk;
     if (!p || !b || a.cx !== b.cx || a.cy !== b.cy || a.r !== b.r) return r;
     if (p.of.antibiotic_id !== r.of.antibiotic_id || p.of.organism !== r.of.organism)
-      return { ...r, halo_r: p.halo_r, review: p.review, microcolonies: p.microcolonies, interpretation: p.interpretation };
+      return { ...r, halo_r: p.halo_r, review: p.review, confirmed: p.confirmed ?? p.checked, microcolonies: p.microcolonies, interpretation: p.interpretation };
     const sameScale = Math.abs(p.of.px_per_mm / r.of.px_per_mm - 1) < 0.001;
-    return { ...r, halo_r: p.halo_r, review: p.review, breakpoint_id: p.breakpoint_id, categoryOverride: sameScale ? p.categoryOverride : null,
+    return { ...r, halo_r: p.halo_r, review: p.review, confirmed: p.confirmed ?? p.checked, breakpoint_id: p.breakpoint_id, categoryOverride: sameScale ? p.categoryOverride : null,
       microcolonies: p.microcolonies, interpretation: p.interpretation, checked: p.checked && sameScale };
   });
 }

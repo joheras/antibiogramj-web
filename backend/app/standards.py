@@ -196,6 +196,19 @@ def categorise(diameter: float, breakpoint: Breakpoint | None, standard: Standar
     return INTERMEDIATE
 
 
+NEAR_BREAKPOINT_MM = 3  # chosen with the Dryad set 10.5061/dryad.5dv41nsfj (see "Measurement of the zones" in README.md)
+
+
+def near_breakpoint(diameter: float, breakpoint: Breakpoint | None, standard: Standard) -> bool:
+    """Is it susceptible by less than NEAR_BREAKPOINT_MM? The error of the automatic measurement could hide a resistant
+    isolate, so the zone must be checked (same as nearBreakpoint in frontend/src/interpretation.ts)."""
+    if categorise(diameter, breakpoint, standard) != SUSCEPTIBLE:
+        return False
+    s = breakpoint.susceptible
+    first = math.ceil(s) if standard.susceptible_op == ">=" else math.floor(s) + 1  # smallest susceptible zone
+    return round_mm(diameter) < first + NEAR_BREAKPOINT_MM
+
+
 def set_by_hand(category: str, diameter: float, breakpoint: Breakpoint | None, standard: Standard) -> bool:
     """Was a stored category chosen by the user? Not if it is the automatic one, now or before the rounding."""
     return category not in (categorise(diameter, breakpoint, standard),

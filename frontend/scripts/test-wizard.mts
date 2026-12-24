@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import type { Breakpoint, Plate } from "../src/api.ts";
 import { editedMeasurements, editRows, editScale, recategorised, withAntibiotic } from "../src/plateEdit.ts";
-import { choicesOf, keepChoices, keepReadings, lastDiskNumber, usableDraft, withOrganism, type Disk, type Reading } from "../src/wizardState.ts";
+import { choicesOf, keepChoices, keepReadings, lastDiskNumber, usableDraft, withOrganism, zoneDoubt, type Disk, type Reading } from "../src/wizardState.ts";
 
 const disk = (id: string, cx: number, r = 10): Disk => ({ id, cx, cy: 50, r });
 const disks = [disk("a", 0), disk("b", 100), disk("c", 200)];
@@ -52,6 +52,23 @@ assert.equal(open.of.organism, "staphylococcus spp.|staphylococcus|epidermidis|"
 const [uti] = withOrganism([reading(disks[0], 1, { breakpoints: [bp(3, "iv"), bp(4, "oral (uncomplicated UTI only)")], breakpoint_id: 3, checked: true, halo_r: 55 })],
   { ...staph("aureus"), indication: "uti" }, () => "X");
 assert.deepEqual([uti.breakpoint_id, uti.checked, uti.halo_r], [4, false, 55], "another indication: its breakpoint, to be checked");
+// Zones that the user must adjust or confirm. 5 px/mm: 50 px of radius are 20 mm.
+const ops = { susceptible_op: ">=", resistant_op: "<" };
+const limits = (id: number, kase: string, s: number) => ({ ...bp(id, kase), available: true, susceptible: s, resistant: s });
+const near = reading(disks[0], 1, { halo_r: 50, review: false, confirmed: false, breakpoints: [limits(1, "S. aureus", 19), limits(2, "Coagulase-negative staphylococci", 14)], breakpoint_id: 1 });
+const doubt = (o: Partial<Reading>, scale = 5) => zoneDoubt({ ...near, ...o }, scale, ops);
+assert.equal(doubt({}), "breakpoint", "susceptible by 1 mm");
+assert.equal(doubt({ review: true }), "edge");
+assert.equal(doubt({ breakpoint_id: 2 }), null, "far from the other breakpoint");
+assert.equal(doubt({ breakpoint_id: null }), null);
+assert.equal(doubt({}, 4), null, "25 mm with another scale");
+assert.equal(doubt({ confirmed: true }), null);
+assert.equal(doubt({ categoryOverride: "Resistant" }), null);
+assert.equal(doubt({ confirmed: undefined, checked: true }), null, "checked in a draft of an older version");
+// The breakpoint is known only after giving the species: the zone is marked then.
+const late = { ...near, breakpoint_id: null };
+assert.equal(zoneDoubt(withOrganism([late], staph("aureus"), () => "X")[0], 5, ops), "breakpoint");
+assert.equal(zoneDoubt(keepReadings([near], [{ ...near, confirmed: true }])[0], 5, ops), null, "a confirmation is kept");
 // A draft recovered after reloading the page.
 assert.equal(lastDiskNumber([disk("d3", 0), disk("d12", 0), disk("x", 0)]), 12);
 assert.equal(lastDiskNumber([]), 0);

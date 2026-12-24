@@ -85,8 +85,9 @@ export interface QualityMetrics {
 export interface PhotoQuality { warnings: string[]; metrics: QualityMetrics }
 export interface UploadResult { upload_id: string; width: number; height: number; plate: Circle | null; quality: PhotoQuality }
 export interface HaloResult {
-  /** review: the edge of the zone is not clear, so the user must adjust or confirm it. */
-  halo_r: number; diameter_mm: number; review: boolean; breakpoints: Breakpoint[]; breakpoint_id: number | null; category: string;
+  /** review: the edge of the zone is not clear; near_breakpoint: susceptible by less than 3 mm with breakpoint_id. In both
+   *  cases the user must adjust or confirm the zone (the screens use zoneDoubt, as the breakpoint may change). */
+  halo_r: number; diameter_mm: number; review: boolean; near_breakpoint: boolean; breakpoints: Breakpoint[]; breakpoint_id: number | null; category: string;
 }
 export interface BacteriaIn {
   family_id: number; genus: string; species: string; strain: string; sample: string; comments: string; qc_strain: string;
@@ -207,7 +208,7 @@ export function download({ url, filename }: Download): void {
   a.remove();
 }
 
-export { categorise, changedCase, roundMm, setByHand } from "./interpretation";
+export { categorise, changedCase, nearBreakpoint, NEAR_BREAKPOINT_MM, roundMm, setByHand } from "./interpretation";
 
 export const CATEGORIES = ["Susceptible", "Intermediate", "Resistant", "Not available"];
 

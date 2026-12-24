@@ -12,7 +12,7 @@ import { plateSaved } from "../handoff";
 import { indicationFit } from "../indication";
 import { editedMeasurements, editRows, editScale, newReading, recategorised, withAntibiotic, type EditRow } from "../plateEdit";
 import { useSession } from "../session";
-import type { Reading } from "../wizardState";
+import { zoneDoubt, type Reading } from "../wizardState";
 import { HaloStep } from "./WizardPage";
 
 export default function EditPlatePage() {
@@ -95,7 +95,7 @@ export default function EditPlatePage() {
   };
   const measure = (r: EditRow) => run("Measuring the zone…", async () => {
     const h = await measureOne(r.disk, r.antibiotic_id, rows.filter((x) => x !== r));
-    setRow(r.disk.id, (x) => ({ ...x, reading: { ...x.reading, halo_r: h.halo_r, review: h.review, checked: false, categoryOverride: null } }));
+    setRow(r.disk.id, (x) => ({ ...x, reading: { ...x.reading, halo_r: h.halo_r, review: h.review, confirmed: false, checked: false, categoryOverride: null } }));
   });
   const addDisk = (cx: number, cy: number) => run("Measuring the zone…", async () => {
     setAdding(false);
@@ -104,7 +104,7 @@ export default function EditPlatePage() {
     // It starts with the antibiotic of the selected disk, to be changed: the user must check it before saving.
     const h = await measureOne(disk, row.antibiotic_id, rows);
     setRows((rs) => [...rs, { disk, antibiotic_id: row.antibiotic_id, blank: false, reading: newReading({ halo_r: h.halo_r, breakpoints: h.breakpoints,
-      breakpoint_id: h.breakpoint_id, review: true, checked: false }, disk, row.antibiotic_id, scale) }]);
+      breakpoint_id: h.breakpoint_id, review: true, confirmed: false, checked: false }, disk, row.antibiotic_id, scale) }]);
     setSelected(disk.id);
   });
   const remove = (r: EditRow) => {
@@ -115,7 +115,7 @@ export default function EditPlatePage() {
   };
   const back = () => { if (!changed || confirm("Discard the changes of this plate?")) navigate(`/plates/${id}`); };
   const save = () => run("Saving the changes…", async () => {
-    const pending = rows.filter((r) => r.reading.review);
+    const pending = rows.filter((r) => zoneDoubt(r.reading, scale, exp.standard));
     if (pending.length) {
       setSelected(pending[0].disk.id);
       throw new Error(`${pending.length} disk(s) are marked "review": check the antibiotic and the zone of each of them, and confirm it, before saving`);

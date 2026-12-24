@@ -37,12 +37,12 @@ const sections = SECTIONS.filter(([id]) => id !== "install" || MODE === "browser
 // Results of the example plate with EUCAST 16.1 (see the screenshots).
 const EXAMPLE_RESULTS: [string, string, string, string, string][] = [
   ["Tetracycline 30", "TE 30", "6.0", "–", "Not available"],
-  ["Cefotaxime 5", "CTX 5", "8.6", "S ≥ 20 / R < 17", "Resistant"],
-  ["Amoxicillin-clavulanic acid 20-10", "AMC 20-10", "6.0", "S ≥ 19 / R < 19", "Resistant"],
-  ["Cefoxitin 30 (screen only)", "FOX 30", "17.5", "S ≥ 19 / R < 19", "Resistant"],
-  ["Chloramphenicol 30", "C 30", "22.1", "–", "Not available"],
-  ["Ceftazidime 10", "CAZ 10", "16.5", "S ≥ 22 / R < 19", "Resistant"],
-  ["Ampicillin 10", "AMP 10", "6.3", "S ≥ 14 / R < 14", "Resistant"],
+  ["Cefotaxime 5", "CTX 5", "9.5", "S ≥ 20 / R < 17", "Resistant"],
+  ["Amoxicillin-clavulanic acid 20-10", "AMC 20-10", "6.1", "S ≥ 19 / R < 19", "Resistant"],
+  ["Cefoxitin 30 (screen only)", "FOX 30", "19.1", "S ≥ 19 / R < 19", "Susceptible"],
+  ["Chloramphenicol 30", "C 30", "24.4", "–", "Not available"],
+  ["Ceftazidime 10", "CAZ 10", "17.9", "S ≥ 22 / R < 19", "Resistant"],
+  ["Ampicillin 10", "AMP 10", "6.2", "S ≥ 14 / R < 14", "Resistant"],
 ];
 
 function Figure({ src, caption, width = 1000, height = 625 }: { src: string; caption: string; width?: number; height?: number }) {
@@ -242,7 +242,8 @@ export default function HelpPage() {
               If the yellow circle does not follow the edge of the zone, drag its handle or use the slider / number field.
               A zone equal to the disk (6 mm) means there is no inhibition.</p>
             <ul>
-              <li><b>Review</b>: the edge of the zone is not clear (reflections, zones that merge or thin growth). The disk has
+              <li><b>Review</b>: the edge of the zone is not clear (reflections, zones that merge or thin growth), or the zone is
+                less than 3 mm above the susceptible breakpoint, where a small error could hide a resistant isolate. The disk has
                 no category, and the plate cannot be saved, until you adjust the zone or press <b>Confirm this zone</b>.
                 Photos taken from above, without reflections, on a dark background need fewer reviews.</li>
               <li><b>Disk diameter</b> (previous steps): the scale of the photo comes from the disks. Measure one with a caliper: if
@@ -262,7 +263,7 @@ export default function HelpPage() {
               same rotation), so you can choose the organism of the next plate (the antibiogram just used is preselected).
               In pre-processing the plates already analysed are shown as green dashed circles and the crop circle is placed
               on another plate; adjust it and continue as usual. Each plate is saved as its own plate record.</p>
-            <Figure src={step5} caption="Step 5: the measured zones of the example. Tetracycline and amoxicillin-clavulanic acid show no inhibition (6 mm)." />
+            <Figure src={step5} caption="Step 5: the measured zones of the example. Tetracycline and amoxicillin-clavulanic acid show no inhibition (6 mm); cefotaxime, cefoxitin and ampicillin are marked review." />
             <Legend />
           </section>
 
@@ -284,6 +285,8 @@ export default function HelpPage() {
                 </tbody>
               </table>
             </div>
+            <p className="muted small">These are the automatic diameters, with the category after pressing <b>Confirm this zone</b> in
+              the three disks marked <b>review</b>: cefotaxime and ampicillin (unclear edge) and cefoxitin (close to the breakpoint).</p>
             <p className="muted small">Diameters may differ by a few tenths of a millimetre between browsers or versions.
               Tetracycline and chloramphenicol are <i>Not available</i> because EUCAST 16.1 has no zone-diameter
               breakpoints for them in Enterobacterales; create the experiment with EUCAST 6.0 or CLSI 2015 to compare.</p>

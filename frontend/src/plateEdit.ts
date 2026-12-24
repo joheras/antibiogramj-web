@@ -8,7 +8,7 @@ import type { Disk, Reading } from "./wizardState.ts";
 export interface EditRow { disk: Disk; id?: number; antibiotic_id: number; blank: boolean; reading: Reading }
 
 const reading = (r: Partial<Reading> & Pick<Reading, "halo_r" | "breakpoints" | "breakpoint_id">, disk: Disk, antibiotic: number, pxPerMm: number): Reading =>
-  ({ categoryOverride: null, microcolonies: false, interpretation: "", checked: true, review: false, ...r,
+  ({ categoryOverride: null, microcolonies: false, interpretation: "", checked: true, review: false, confirmed: true, ...r,
     of: { disk, antibiotic_id: antibiotic, px_per_mm: pxPerMm, organism: "" } });
 
 /** ``breakpoints``: those of the antibiotic of each measurement. A category set by hand stays by hand. */

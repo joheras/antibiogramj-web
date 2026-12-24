@@ -2,7 +2,7 @@
 // Worker with OpenCV.js. Mirrors backend/app/routers/*.py; nothing leaves the browser.
 
 import {
-  ApiError, categorise, CATEGORIES, changedCase, CUSTOM_ID_BASE, setByHand, standardLabel, type Antibiogram, type Antibiotic, type Api,
+  ApiError, categorise, CATEGORIES, changedCase, CUSTOM_ID_BASE, nearBreakpoint, setByHand, standardLabel, type Antibiogram, type Antibiotic, type Api,
   type Breakpoint, type Circle, type CustomAntibiotic, type CustomAntibioticIn, type Download, type ExperimentDetail,
   type ExperimentSummary, type Family, type HaloResult, type Identification, type Plate, type Standard, type User,
 } from "../api";
@@ -303,12 +303,13 @@ async function savedPlate(id: number): Promise<{ p: PlateRec; a: AntibiogramRec;
 
 /** A measured zone with the breakpoints of its antibiotic for the isolate. */
 function zoneResult(zone: { r: number; review: boolean }, antibioticId: number, scale: number, standard: Standard,
-  o: { family_id: number; genus: string; species: string; indication?: string }): HaloResult {
+  o: { family_id: number; genus: string; species: string; indication?: string }, measured = true): HaloResult {
   const candidates = breakpointsFor(standard.id, o.family_id, antibioticId);
   const chosen = pickBreakpoint(candidates, (antibioticById.get(antibioticId) ?? unknownAntibiotic(antibioticId)).name,
     isolateOf(o.family_id, o.genus, o.species, o.indication));
   const diameter = diameterMm(zone.r, scale);
-  return { halo_r: zone.r, diameter_mm: diameter, review: zone.review, breakpoints: candidates, breakpoint_id: chosen?.id ?? null,
+  return { halo_r: zone.r, diameter_mm: diameter, review: zone.review,
+    near_breakpoint: measured && nearBreakpoint(diameter, chosen, standard), breakpoints: candidates, breakpoint_id: chosen?.id ?? null,
     category: categorise(diameter, chosen, standard) };
 }
 
@@ -553,7 +554,7 @@ export const localApi: Api = {
     await ensureCustom();
     const { p, a, standard, image } = await savedPlate(id);
     const zones = data.measure === false ? data.disks.map((d) => ({ r: d.r, review: false })) : await call("plateHalos", { image, disks: data.disks });
-    return { px_per_mm: p.px_per_mm, results: zones.map((z, i) => zoneResult(z, data.antibiotic_ids[i], p.px_per_mm, standard, a)) };
+    return { px_per_mm: p.px_per_mm, results: zones.map((z, i) => zoneResult(z, data.antibiotic_ids[i], p.px_per_mm, standard, a, data.measure !== false)) };
   },
 
   /** Same as update_plate in the backend. */

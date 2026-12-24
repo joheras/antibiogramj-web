@@ -268,7 +268,8 @@ alternatives and the numbers are in [docs/disk-reading.md](docs/disk-reading.md)
 `backend/app/cv/zones.py` and `frontend/src/browser/zones.ts` (same algorithm) take two readings around every disk: the
 radius where the brightness rises most, and the radius where most directions change from clear agar to lawn. When the edge
 is weak or the readings disagree, the disk is marked **review**: it has no category, and the plate cannot be saved,
-until the user adjusts or confirms the zone. Saved plates do not change; a photo analysed again can give other diameters.
+until the user adjusts or confirms the zone. So is a susceptible result less than 3 mm above the breakpoint, where a small
+error could hide a resistant isolate. Saved plates do not change; a photo analysed again can give other diameters.
 
 | Images not marked for review | Disks | Within 2 mm | Mean error |
 |---|---|---|---|
@@ -276,6 +277,11 @@ until the user adjusts or confirms the zone. Saved plates do not change; a photo
 
 The former algorithm had 15 % within 2 mm and a mean error of 9.7 mm in the 103 disks. The other half of the disks of these
 photos is marked for review, mostly because of reflections and merged zones. This is not a clinical validation.
+
+The 3 mm were chosen with part of the plates of the Dryad set (scanned square plates, SIRscan diameters; positions and
+antibiotics given) and tested on 77 others, with the breakpoints that Dryad follows (EUCAST of 2023). Among the disks not
+marked, resistant ones read as susceptible went from 32 of 166 to 6 of 140, and marked disks from 26 % to 35 %. The effect
+on the categories of phone photos has not been measured.
 
 The scale comes from the disk diameter given by the user (6 mm by default): measure a disk with a caliper.
 `backend/scripts/benchmark_zones.py` measures the error with synthetic plates or with a CSV of known diameters.

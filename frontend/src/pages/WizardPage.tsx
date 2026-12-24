@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  api, bacteriaLabel, breakpointFamily, categorise, CATEGORIES, categoryLabel, familyLabel, type BacteriaIn,
+  api, bacteriaLabel, breakpointFamily, categorise, CATEGORIES, categoryLabel, familyLabel, NEAR_BREAKPOINT_MM, type BacteriaIn,
   type Circle, type Identification,
   type ExperimentDetail, type UploadResult,
 } from "../api";
@@ -25,7 +25,7 @@ import { QcCell, QcStrainSelect } from "../components/Qc";
 import { qcFamily, qcResult, qcStrain, QC_SOURCE } from "../qc";
 import { onProgress } from "../progress";
 import { useSession } from "../session";
-import { choicesOf, keepChoices, keepReadings, lastDiskNumber, organismKey, printedContent, usableDraft, withOrganism, type Choices, type Disk, type Reading } from "../wizardState";
+import { choicesOf, keepChoices, keepReadings, lastDiskNumber, organismKey, printedContent, readingMm, usableDraft, withOrganism, zoneDoubt, type Choices, type Disk, type Reading } from "../wizardState";
 import { Legend } from "./PlatePage";
 
 const STEPS = ["Organism & image", "Pre-processing", "Disks", "Antibiotics", "Inhibition zones"];
@@ -275,7 +275,7 @@ export default function WizardPage() {
     setPxPerMm(res.px_per_mm);
     const fresh = res.results.map((r, i): Reading => ({
       halo_r: r.halo_r, breakpoints: r.breakpoints, breakpoint_id: r.breakpoint_id, categoryOverride: null,
-      microcolonies: false, interpretation: "", checked: false, review: r.review,
+      microcolonies: false, interpretation: "", checked: false, review: r.review, confirmed: false,
       of: { disk: disks[i], antibiotic_id: ids[i], px_per_mm: res.px_per_mm, organism: organismKey(isolate) },
     }));
     setReadings(keepReadings(fresh, readings));
@@ -286,10 +286,10 @@ export default function WizardPage() {
 
   /** Saves the plate; with `another`, goes back to the first step to analyse another plate of the same photo. */
   const save = (another = false) => run("Saving the plate…", async () => {
-    const pending = readings.findIndex((r) => r.review);
-    if (pending >= 0) {
-      setSelected(disks[pending].id);
-      throw new Error(`${readings.filter((r) => r.review).length} inhibition zone(s) marked "review" could not be measured reliably: adjust or confirm each of them before saving`);
+    const doubtful = readings.map((r) => zoneDoubt(r, pxPerMm, exp!.standard) !== null);
+    if (doubtful.includes(true)) {
+      setSelected(disks[doubtful.indexOf(true)].id);
+      throw new Error(`${doubtful.filter(Boolean).length} inhibition zone(s) are marked "review" (unclear edge, or close to the breakpoint): adjust or confirm each of them before saving`);
     }
     const unchecked = readings.filter((r) => !r.checked).length;
     if (unchecked && !confirm(`${unchecked} antibiotic(s) have not been checked. Save anyway?`)) return;
@@ -691,11 +691,12 @@ export function HaloStep({ isolate, undecided, setOrganism, genus, species, src,
   const idx = Math.max(0, disks.findIndex((d) => d.id === selected));
   const reading = readings[idx];
   const disk = disks[idx];
-  const diam = (r: Reading) => Math.round((20 * r.halo_r) / pxPerMm) / 10;
+  const diam = (r: Reading) => readingMm(r, pxPerMm);
+  const doubt = (r: Reading) => zoneDoubt(r, pxPerMm, exp.standard);
   const bp = (r: Reading) => r.breakpoints.find((b) => b.id === r.breakpoint_id) ?? null;
   const category = (r: Reading) => r.categoryOverride ?? categorise(diam(r), bp(r), exp.standard);
   const update = (patch: Partial<Reading>) => setReadings((rs) => rs.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
-  const setDiameter = (mm: number) => update({ review: false, halo_r: Math.max(disk.r, (Math.round(mm * 10) / 10 * pxPerMm) / 2) });
+  const setDiameter = (mm: number) => update({ review: false, confirmed: true, halo_r: Math.max(disk.r, (Math.round(mm * 10) / 10 * pxPerMm) / 2) });
 
   const circles: EditorCircle[] = [];
   disks.forEach((d, i) => {
@@ -706,7 +707,7 @@ export function HaloStep({ isolate, undecided, setOrganism, genus, species, src,
       if (b?.resistant) circles.push({ id: "R", cx: d.cx, cy: d.cy, r: (b.resistant * pxPerMm) / 2, color: COLORS.r, dashed: true });
       if (b?.susceptible) circles.push({ id: "S", cx: d.cx, cy: d.cy, r: (b.susceptible * pxPerMm) / 2, color: COLORS.s, dashed: true });
     }
-    circles.push({ id: `h${d.id}`, cx: d.cx, cy: d.cy, r: r.halo_r, color: COLORS.halo, dashed: r.review, edit: isSel ? "resize" : "none" });
+    circles.push({ id: `h${d.id}`, cx: d.cx, cy: d.cy, r: r.halo_r, color: COLORS.halo, dashed: doubt(r) !== null, edit: isSel ? "resize" : "none" });
     circles.push({
       id: d.id, cx: d.cx, cy: d.cy, r: d.r, color: r.checked ? "#2ecc71" : COLORS.disk,
       label: `${r.checked ? "✓ " : ""}${catalog.antibioticById.get(antibioticIds[i])?.code ?? ""}`,
@@ -732,7 +733,7 @@ export function HaloStep({ isolate, undecided, setOrganism, genus, species, src,
             if (d) setSelected(d.id);
           }}
           onChange={(id, c) => {
-            if (id === `h${disk.id}`) update({ review: false, halo_r: Math.max(disk.r, c.r) });
+            if (id === `h${disk.id}`) update({ review: false, confirmed: true, halo_r: Math.max(disk.r, c.r) });
             else if (id === disk.id) onMoveDisk?.(id, c);
           }}
           onBackgroundClick={onAddDisk} cursor={onAddDisk ? "crosshair" : undefined}
@@ -754,7 +755,7 @@ export function HaloStep({ isolate, undecided, setOrganism, genus, species, src,
                 return s === "low" || s === "high" ? <span className="qc qc-low" title="Out of the QC range">QC ✗</span> : null;
               })()}
               {undecided(readings[i]) && <span className="auto review" title="The breakpoint depends on the species">choose</span>}
-              {readings[i].review ? <span className="auto review" title="The edge of the zone is not clear: adjust or confirm it">review</span>
+              {doubt(readings[i]) ? <span className="auto review" title={doubt(readings[i]) === "edge" ? "The edge of the zone is not clear: adjust or confirm it" : "Close to the susceptible breakpoint: adjust or confirm the zone"}>review</span>
                 : <CategoryBadge category={category(readings[i])} standard={exp.standard} compact />}
             </button>
           ))}
@@ -796,12 +797,15 @@ export function HaloStep({ isolate, undecided, setOrganism, genus, species, src,
           {reading.review && <p className="note small">The edge of this zone is not clear (reflections, merged zones or thin
             growth), so it has no category yet. Compare the yellow circle with the photo or the plate and adjust it, or press
             <b> Confirm this zone</b> if it is right.</p>}
+          {doubt(reading) === "breakpoint" && <p className="note small">This zone is less than {NEAR_BREAKPOINT_MM} mm above the susceptible
+            breakpoint: a small error of the automatic measurement could report a resistant isolate as susceptible. Compare the
+            yellow circle with the photo or measure the zone on the plate, and adjust it, or press <b>Confirm this zone</b> if it is right.</p>}
           <div className="field" role="group" aria-label="Inhibition zone diameter (mm)">
             <span>Inhibition zone diameter (mm)</span>
             <div className="slider-row">
               <button type="button" className="step-btn" aria-label="0.5 mm smaller" onClick={() => setDiameter(diam(reading) - 0.5)}>−</button>
               <input type="range" aria-label="Diameter in mm (slider)" min={Math.min(diskMm, diam(reading))} max={maxMm} step={0.1} value={diam(reading)}
-                onChange={(e) => update({ review: false, halo_r: (Number(e.target.value) * pxPerMm) / 2 })} />
+                onChange={(e) => update({ review: false, confirmed: true, halo_r: (Number(e.target.value) * pxPerMm) / 2 })} />
               <button type="button" className="step-btn" aria-label="0.5 mm larger" onClick={() => setDiameter(diam(reading) + 0.5)}>+</button>
               <input type="number" aria-label="Diameter in mm" min={diskMm} max={150} step={0.1} value={diam(reading)}
                 onChange={(e) => setDiameter(Number(e.target.value))} />
@@ -809,17 +813,17 @@ export function HaloStep({ isolate, undecided, setOrganism, genus, species, src,
           </div>
           <label>Category
             <select value={reading.categoryOverride ?? ""} onChange={(e) => update({ categoryOverride: e.target.value || null })}>
-              <option value="">Automatic: {reading.review ? "review the zone first" : categoryLabel(categorise(diam(reading), b, exp.standard), exp.standard)}</option>
+              <option value="">Automatic: {doubt(reading) ? "review the zone first" : categoryLabel(categorise(diam(reading), b, exp.standard), exp.standard)}</option>
               {CATEGORIES.map((c) => <option key={c} value={c}>{categoryLabel(c, exp.standard)} (manual)</option>)}
             </select>
           </label>
           <label className="check"><input type="checkbox" checked={reading.microcolonies} onChange={(e) => update({ microcolonies: e.target.checked })} /> Microcolonies</label>
           <label>Interpretation<textarea maxLength={1000} value={reading.interpretation} onChange={(e) => update({ interpretation: e.target.value })} /></label>
           <button className="primary" onClick={() => {
-            update({ checked: true, review: false });
+            update({ checked: true, review: false, confirmed: true });
             const next = readings.findIndex((r, i) => i !== idx && !r.checked);
             if (next >= 0) setSelected(disks[next].id);
-          }}>{reading.checked ? "Checked ✓" : reading.review ? "Confirm this zone" : "Mark as checked"}</button>
+          }}>{reading.checked ? "Checked ✓" : doubt(reading) ? "Confirm this zone" : "Mark as checked"}</button>
         </div>
 
         {onSaveAnother && <button onClick={onSaveAnother} disabled={busy} title="Saves this plate and goes back to the first step with the same photo">
@@ -831,7 +835,7 @@ export function HaloStep({ isolate, undecided, setOrganism, genus, species, src,
             <span className="nav-wide muted small">{readings.filter((r) => r.checked).length}/{readings.length} checked</span>
             <span className="nav-narrow">
               <b>{catalog.antibioticById.get(antibioticIds[idx])?.code}</b> {diam(reading).toFixed(1)} mm{" "}
-              {reading.review ? <span className="auto review">review</span> : <CategoryBadge category={category(reading)} standard={exp.standard} compact />}
+              {doubt(reading) ? <span className="auto review">review</span> : <CategoryBadge category={category(reading)} standard={exp.standard} compact />}
             </span>
           </span>
           <button className="primary" onClick={onSave} disabled={busy}>{saveLabel}</button>

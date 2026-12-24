@@ -30,7 +30,7 @@ from ..models import Antibiotic, Family, Standard, Upload, User
 from ..schemas import (BreakpointOut, CircleIO, DisksOut, HaloResult, HalosIn, HalosOut, IdentifyIn,
                        IdentifyOut, ProcessIn, ProcessOut, RotateIn, UploadOut)
 from ..species import pick_breakpoint
-from ..standards import breakpoint_candidates, categorise
+from ..standards import breakpoint_candidates, categorise, near_breakpoint
 from .custom import visible_antibiotics
 
 router = APIRouter(prefix="/api/analysis", tags=["analysis"])
@@ -161,6 +161,7 @@ def zone_results(db: Session, user: User, image, scale: float, standard: Standar
                                  isolate.indication)
         diameter = diameter_mm(zone.r, scale)
         results.append(HaloResult(halo_r=round(zone.r, 2), diameter_mm=diameter, review=zone.review,
+                                  near_breakpoint=image is not None and near_breakpoint(diameter, chosen, standard),
                                   breakpoints=[BreakpointOut.model_validate(b) for b in candidates],
                                   breakpoint_id=chosen.id if chosen else None,
                                   category=categorise(diameter, chosen, standard)))
