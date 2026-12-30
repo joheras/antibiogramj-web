@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { MODE } from "../api";
+import HelpSearch from "../components/HelpSearch";
 import CategoryBadge from "../components/CategoryBadge";
+import { CITATION } from "../comparison";
 import { startExample } from "../example";
 import { QC_SOURCE, QC_TABLES } from "../qc";
 import { isStandalone, promptInstall, usePersistentStorage, usePwa } from "../pwa";
@@ -15,25 +17,20 @@ import step4 from "../assets/help/step4-antibiotics.webp";
 import step5 from "../assets/help/step5-zones.webp";
 import plateView from "../assets/help/plate-view.webp";
 import experimentView from "../assets/help/experiment-view.webp";
+import compareView from "../assets/help/compare-groups.webp"; // invented data
 
-const SECTIONS = [
-  ["about", "What AntibiogramJ does"],
-  ["example", "Try the example plate"],
-  ["photos", "Taking good photos"],
-  ["workflow", "Step by step"],
-  ["results", "Results and export"],
-  ["compare", "Replicates and groups"],
-  ["qc", "Quality control"],
-  ["standards", "Standards and categories"],
-  ["custom-antibiotics", "Your own antibiotics and blank disks"],
-  ["expert", "Expert system"],
-  ["phenotypes", "Resistance phenotypes (ESBL, AmpC, carbapenemases)"],
-  ["data", "Where your data is"],
-  ["install", "Phones, tablets and offline use"],
-  ...(MODE === "browser" ? [["drive", "Google Drive and phone"] as const] : []),
-  ["faq", "FAQ and troubleshooting"],
-] as const;
-const sections = SECTIONS.filter(([id]) => id !== "install" || MODE === "browser");
+/** Contents, in the order of the page. */
+const GROUPS: [string, [string, string][]][] = [
+  ["Start", [["about", "What AntibiogramJ does"], ["example", "Your first analysis"], ["photos", "Taking good photos"]]],
+  ["Analyse", [["workflow", "Step by step"], ["results", "Results and export"], ["qc", "Quality control"]]],
+  ["Interpret", [["standards", "Standards and categories"], ["custom-antibiotics", "Your own antibiotics"], ["expert", "Expert system"],
+    ["phenotypes", "Resistance phenotypes"]]],
+  ["Research", [["compare", "Replicates and groups"]]],
+  ["Data and devices", [["data", "Where your data is"],
+    ...(MODE === "browser" ? [["drive", "Google Drive and phone"], ["install", "Phones, tablets and offline"]] as [string, string][] : [])]],
+  ["Problems", [["faq", "FAQ and troubleshooting"], ["cite", "How to cite"]]],
+];
+const TITLE = new Map(GROUPS.flatMap(([, items]) => items));
 
 // Results of the example plate with EUCAST 16.1 (see the screenshots).
 const EXAMPLE_RESULTS: [string, string, string, string, string][] = [
@@ -45,6 +42,8 @@ const EXAMPLE_RESULTS: [string, string, string, string, string][] = [
   ["Ceftazidime 10", "CAZ 10", "17.9", "S ≥ 22 / R < 19", "Resistant"],
   ["Ampicillin 10", "AMP 10", "6.2", "S ≥ 14 / R < 14", "Resistant"],
 ];
+
+const NARROW = "(max-width: 900px)"; // as in styles.css
 
 function Figure({ src, caption, width = 1000, height = 625 }: { src: string; caption: string; width?: number; height?: number }) {
   return (
@@ -64,19 +63,46 @@ export default function HelpPage() {
   const [error, setError] = useState<string | null>(null);
   const defaultStandard = catalog.standards.find((s) => s.is_default) ?? catalog.standards[0];
 
+  const body = useRef<HTMLDivElement>(null);
+  const [current, setCurrent] = useState("about");
+  const [contents, setContents] = useState(() => !matchMedia(NARROW).matches); // on a phone, closed until it is needed
+
+  /** Scrolls to a block, opening what hides it. ``mark``: it was found by the search, so show which one it is. */
+  const show = (el: HTMLElement | null, mark = false) => {
+    if (!el) return;
+    for (let d = el.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
+    el.scrollIntoView({ block: mark && !el.matches("h2, h3, summary") ? "center" : "start" });
+    if (!mark) return;
+    el.classList.add("help-found");
+    setTimeout(() => el.classList.remove("help-found"), 2500);
+  };
+
   // Scroll to the section in the URL (#/help#photos in the browser build, /help#photos in the server build).
   useEffect(() => {
-    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
+    if (hash) show(document.getElementById(hash.slice(1)));
     else window.scrollTo(0, 0);
   }, [hash]);
+
+  // The section being read, marked in the contents.
+  useEffect(() => {
+    const update = () => {
+      const all = [...body.current!.querySelectorAll<HTMLElement>(":scope > section")];
+      const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 2; // the last ones never reach the top
+      setCurrent((atEnd ? all[all.length - 1] : all.filter((x) => x.getBoundingClientRect().top < 140).pop() ?? all[0]).id);
+    };
+    addEventListener("scroll", update, { passive: true });
+    return () => removeEventListener("scroll", update);
+  }, []);
 
   const tryExample = () => startExample(catalog).then(navigate).catch((e) => setError((e as Error).message));
   // Links inside the page: a plain href="#id" would change the route of the HashRouter.
   const go = (id: string) => (e: React.MouseEvent) => {
     e.preventDefault();
     navigate({ hash: id }, { replace: true });
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
+    show(document.getElementById(id));
+    if (matchMedia(NARROW).matches) setContents(false);
   };
+  const link = (id: string, text: string) => <a href={`#${id}`} onClick={go(id)}>{text}</a>;
 
   return (
     <div className="page">
@@ -89,12 +115,22 @@ export default function HelpPage() {
       </div>
       {error && <p className="error">{error}</p>}
 
-      <div className="help-page">
-        <nav className="help-toc" aria-label="Help contents">
-          {sections.map(([id, title]) => <a key={id} href={`#${id}`} onClick={go(id)}>{title}</a>)}
-        </nav>
+      <HelpSearch root={body} onGo={(el) => show(el, true)} />
 
-        <div className="help-body">
+      <div className="help-page">
+        <details className="help-toc" open={contents} onToggle={(e) => setContents(e.currentTarget.open)}>
+          <summary>Contents<span className="muted"> · {TITLE.get(current)}</span></summary>
+          <nav aria-label="Help contents">
+            {GROUPS.map(([group, items]) => (
+              <div key={group}>
+                <b>{group}</b>
+                {items.map(([id, title]) => <a key={id} href={`#${id}`} aria-current={id === current ? "true" : undefined} onClick={go(id)}>{title}</a>)}
+              </div>
+            ))}
+          </nav>
+        </details>
+
+        <div className="help-body" ref={body}>
           <section id="about" className="card">
             <h2>What AntibiogramJ does</h2>
             <p className="lead">
@@ -111,20 +147,39 @@ export default function HelpPage() {
               AntibiogramJ is a research tool, not a certified medical device (it has no CE-IVD / FDA clearance) and must
               not be the only basis for clinical decisions.
             </p>
+            <h3>What do you want to do?</h3>
+            <ul className="help-tasks">
+              <li>{link("example", "Try it now, without a photo")}</li>
+              <li>{link("photos", "Take a photo that measures well")}</li>
+              <li>{link("several-plates", "Analyse several plates of one photo")}</li>
+              <li>{link("edit-plate", "Correct a saved plate")}</li>
+              <li>{link("report", "Print a report")}</li>
+              <li>{link("excel", "Export to Excel")} or {link("whonet", "to WHONET")}</li>
+              <li>{link("compare", "Compare strains or treatments")}</li>
+              <li>{link("custom-antibiotics", "Add my own antibiotics or blank disks")}</li>
+              {MODE === "browser" && <li>{link("data", "Make a backup")} or {link("drive", "use several computers")}</li>}
+            </ul>
           </section>
 
           <section id="example" className="card">
-            <h2>Try the example plate</h2>
-            <p>
-              No photo at hand? <button className="link" onClick={tryExample}>Try it with an example plate</button>:
-              this creates an experiment called <i>Example: E. coli plate</i> ({defaultStandard?.name} {defaultStandard?.version})
-              and opens the wizard with the organism and the image already filled in. Press <b>Next</b> at every step and
-              compare with the screenshots below. Delete the experiment when you no longer need it.
-            </p>
+            <h2>Your first analysis</h2>
+            <p>No photo at hand? <button className="link" onClick={tryExample}>Try it with an example plate</button>: it creates the
+              experiment <i>Example: E. coli plate</i> ({defaultStandard?.name} {defaultStandard?.version}) with the organism and the
+              image already filled in.</p>
+            <ol>
+              <li><b>Organism &amp; image</b>: press <b>Next</b>.</li>
+              <li><b>Pre-processing</b>: check that the circle follows the rim of the dish.</li>
+              <li><b>Disks</b>: check that there is one circle on each of the 7 disks.</li>
+              <li><b>Antibiotics</b>: compare each name with the code printed on its disk.</li>
+              <li><b>Inhibition zones</b>: look at each zone, press <b>Confirm this zone</b> in those marked <b>review</b>, and
+                then <b>Save plate</b>.</li>
+            </ol>
+            <p>Compare your result with the {link("example-results", "expected one")}. The same steps are explained with
+              screenshots in {link("workflow", "Step by step")}. Delete the experiment when you no longer need it.</p>
             <p className="muted small">
               The example is an <i>Escherichia coli</i> plate on Mueller-Hinton agar with 7 disks: tetracycline (TE 30),
               cefotaxime (CTX 5), cefoxitin (FOX 30), amoxicillin-clavulanic acid (AMC 20-10), chloramphenicol (C 30),
-              ceftazidime (CAZ 10) and ampicillin (AMP 10). The expected result is shown in <a href="#results" onClick={go("results")}>Results</a>.
+              ceftazidime (CAZ 10) and ampicillin (AMP 10).
             </p>
           </section>
 
@@ -174,7 +229,7 @@ export default function HelpPage() {
 
           <section id="workflow" className="card">
             <h2>Step by step</h2>
-            <h3>1. Create an experiment</h3>
+            <h3>Before you start: create an experiment</h3>
             <p>On the <Link to="/">Experiments</Link> page press <b>New experiment</b>, give it a name and choose the
               standard ({catalog.standards.map((s) => `${s.name} ${s.version}`).join(", ")}). All the plates of an experiment
               are interpreted with that standard. Then open the experiment and press <b>Add plate</b>, which starts a
@@ -185,8 +240,9 @@ export default function HelpPage() {
               isolate) or to a new one. For a new antibiogram choose the <b>bacteria family / group</b> as named in the
               standard (it selects the breakpoints) and enter the genus and species: some
               breakpoints are only for some species, and the expert system uses them too.
-              Strain, sample and comments are optional. Then choose or drop the image.</p>
-            <Figure src={step1} caption="Step 1 with the example plate: Enterobacteriaceae, Escherichia coli." />
+              Strain, sample and comments are optional, and so is <b>Research design</b>, for
+              {" "}{link("compare", "comparing groups")}. Then choose or drop the image.</p>
+            <Figure src={step1} caption="Step 1 with the example plate: Enterobacterales, Escherichia coli." />
 
             <h3><span className="step-num">2</span>Pre-processing</h3>
             <p>The Petri dish is located automatically and shown with a cyan circle. Drag the circle to move it and use
@@ -214,23 +270,22 @@ export default function HelpPage() {
             <Figure src={step3} caption="Step 3: 7 disks detected (scale 19.6 px/mm); disk 1 is selected and can be fine-tuned with the arrows and the diameter." />
 
             <h3><span className="step-num">4</span>Antibiotics</h3>
-            <p>The code printed on each disk (e.g. <i>FOX 30</i>, <i>AK 30</i>) is read with text recognition (OCR) and
-              matched against the antibiotics of the catalogue, including the codes used by other manufacturers (e.g. BD
-              <i>AN</i> for amikacin). Disks read with high confidence are marked <span className="auto">auto</span>: look at them too, a
-              wrong antibiotic makes the whole result wrong. When
-              the code is of a disk content without breakpoints in the standard (e.g. <i>CTX 30</i> with EUCAST, which uses
-              5 µg), the disk is marked <span className="auto review">check</span>, because its zones are not comparable. When
-              the code cannot be read with confidence, the antibiotic suggested by the stored disk images is marked
-              <span className="auto review">check</span> and the most likely readings are shown as <b>Read as</b> buttons:
-              click one to choose it. Correct any wrong or empty entry with the antibiotic field: click it (the full list,
-              grouped by class, opens) and type part of the name, the code printed on the disk or the disk content, e.g.
-              <i>cefot</i>, <i>CTX</i> or <i>30</i> (accents and capitals do not matter); choose with the mouse or with
-              <kbd>↑</kbd> / <kbd>↓</kbd> and <kbd>Enter</kbd>.
-              When you save the plate, AntibiogramJ also learns the appearance of the confirmed disks, so recognition
-              improves with use. The same antibiotic can be on several disks (for example to repeat a test on the same
-              plate); every reading is kept. Tick <b>blank</b> for a blank disk impregnated in your lab and choose its
-              antibiotic, usually one of <a href="#custom-antibiotics" onClick={go("custom-antibiotics")}>your own antibiotics</a>:
-              blank disks are not read nor learned.</p>
+            <p>The code printed on each disk (e.g. <i>FOX 30</i>) is read and matched against the catalogue, including the codes of
+              other manufacturers (e.g. BD <i>AN</i> for amikacin). <b>Look at every disk</b>: a wrong antibiotic makes the whole
+              result wrong.</p>
+            <ul>
+              <li><span className="auto">auto</span>: read with high confidence.</li>
+              <li><span className="auto review">check</span>: verify it. Either the code could not be read well (the antibiotic is
+                then suggested by the look of the disk, and the likely readings are offered as <b>Read as</b> buttons), or its
+                content has no breakpoints in the standard, so its zones are not comparable (e.g. <i>CTX 30</i> with EUCAST,
+                which uses 5 µg).</li>
+              <li><b>To correct a disk</b>, click its antibiotic and type part of the name, the code or the content (<i>cefot</i>,
+                <i> CTX</i>, <i>30</i>). Choose with the mouse or with <kbd>↑</kbd> / <kbd>↓</kbd> and <kbd>Enter</kbd>.</li>
+              <li><b>The same antibiotic on several disks</b> is allowed: every reading is kept.</li>
+              <li><b>blank</b>: tick it for a blank disk impregnated in your lab and choose its antibiotic, usually one of
+                {" "}{link("custom-antibiotics", "your own antibiotics")}. Blank disks are not read nor learned.</li>
+            </ul>
+            <p>When you save the plate, AntibiogramJ learns the look of the confirmed disks, so recognition improves with use.</p>
             {MODE === "browser" && <p className="muted small">The first time, the recognition model (a few MB) is
               downloaded from this site; then it is kept by the browser and works offline. Reading takes about one
               second per disk.</p>}
@@ -274,7 +329,8 @@ export default function HelpPage() {
               of each disk is its code and category) and the table of measurements. <b>Download image</b> saves the
               annotated picture.</p>
             <Figure src={plateView} caption="Plate view of the example, with the antibiotic class of each disk and the resistance phenotypes." height={641} />
-            <p>The expected result for the example plate with {defaultStandard?.name} {defaultStandard?.version} is:</p>
+            <h3 id="example-results">Expected result of the example plate</h3>
+            <p>With {defaultStandard?.name} {defaultStandard?.version}:</p>
             <div className="table-wrap">
               <table>
                 <thead><tr><th>Antibiotic</th><th>Code</th><th className="num">Diameter (mm)</th><th>Breakpoints (mm)</th><th>Category</th></tr></thead>
@@ -291,10 +347,20 @@ export default function HelpPage() {
             <p className="muted small">Diameters may differ by a few tenths of a millimetre between browsers or versions.
               Tetracycline and chloramphenicol are <i>Not available</i> because EUCAST 16.1 has no zone-diameter
               breakpoints for them in Enterobacterales; create the experiment with EUCAST 6.0 or CLSI 2015 to compare.</p>
-            <p>The <b>experiment view</b> lists every antibiogram with its plates and all measurements, the category
-              reported after the expert rules, and the expert-system messages. <b>Export to Excel</b> downloads an .xlsx
-              workbook with all the measurements of the experiment. <b>Edit</b> changes the organism data of an
-              antibiogram; plates, antibiograms and experiments can be deleted.</p>
+            <h3>Experiment view</h3>
+            <p>It lists every antibiogram with its plates and all the measurements, the category to report after the expert rules,
+              and the expert-system messages. <b>Edit</b> changes the organism data of an antibiogram; plates, antibiograms and
+              experiments can be deleted.</p>
+            <Figure src={experimentView} caption="Experiment view of the example, with the expert-system messages." height={846} />
+            <ul>
+              <li><b>Sort</b> the table with a click on a column header; a second click reverses the order and a third goes back to
+                the order of the disks. Categories sort S, I, R, and then those without category.</li>
+              <li><b>Group by antibiotic class</b> splits the table into penicillins, cephalosporins, carbapenems… in the usual
+                order of a report. The order is remembered in this browser.</li>
+            </ul>
+            <h3 id="excel">Export to Excel</h3>
+            <p><b>Export to Excel</b> downloads a workbook with a summary of all the measurements and a sheet per antibiogram. For R or
+              Python, the CSV of {link("compare", "Compare groups")} is easier to read: one row per zone.</p>
             <h3 id="report">Print a report</h3>
             <p><b>Print report</b>, in the experiment view, prepares one sheet per antibiogram, and <b>Report</b> that of a single
               one. <b>Print or save as PDF</b> opens the print dialog of the browser: choose “Save as PDF” to get a file. It has the
@@ -311,42 +377,12 @@ export default function HelpPage() {
               “Text (Delimited)”, with the <b>TAB</b> as delimiter, the names of the fields in the first row, one row per isolate,
               disk diffusion and the guideline of your experiment. Match each field with that of WHONET and choose the date
               format Y-M-D. The format is saved for the next files. Check a few isolates in WHONET the first time.</p>
-            <h3>Correct a saved plate</h3>
+            <h3 id="edit-plate">Correct a saved plate</h3>
             <p><b>Edit plate</b>, in the plate view, opens the saved image with its disks and zones: change an antibiotic, a zone,
               the breakpoint, the category or the notes of a disk, move, add or remove a disk, or correct the disk diameter
               (which changes all the diameters). Nothing is stored until you press <b>Save changes</b>; the previous values are
               not kept. Another antibiotic takes its own breakpoint, and a category you had set by hand for the previous one is
               dropped. Measuring a zone again also replaces the adjustment you had made.</p>
-            <p>The <b>Class</b> column gives the antibiotic class (penicillins, cephalosporins, carbapenems,
-              aminoglycosides, fluoroquinolones…). Click a column header (<i>Antibiotic</i>, <i>Class</i>, <i>Plate</i>,
-              <i> Diameter</i>, <i>Category</i>, <i>Reported</i>) to sort the table; a second click reverses the order and a
-              third goes back to the plate and disk order. Categories sort S, I, R, with the results without a category
-              last. <b>Group by antibiotic class</b> splits the table by class in the usual report order (combination disks
-              last). The order is the same in the experiment and plate views and is remembered in this browser. The Excel
-              export has an <i>Antibiotic class</i> column.</p>
-            <Figure src={experimentView} caption="Experiment view of the example, with the expert-system messages." height={846} />
-          </section>
-
-          <section id="compare" className="card">
-            <h2>Replicates and comparison of groups</h2>
-            <p>For research: <b>Compare groups</b>, in the experiment view, compares the zone diameters between strains,
-              conditions or compounds. It is separate from the S/I/R categories: a statistical difference in millimetres is not a
-              clinical category.</p>
-            <ul>
-              <li><b>Condition:</b> what you change, for example <i>2% NaCl</i> or a mutant. A <b>group</b> is a strain with a condition.</li>
-              <li><b>Biological replicate:</b> an independent culture. Give each one a number or a date.</li>
-              <li><b>Technical replicate:</b> several disks or plates of the same culture. Give them the same biological
-                replicate: they are averaged.</li>
-            </ul>
-            <p><b>Example.</b> You grow three cultures of a strain and put two cefotaxime disks on the plate of each one. That is three
-              biological replicates, not six: the plates are replicates 1, 2 and 3, and the two disks of each plate are averaged.
-              Counting the six disks as independent would show differences that do not exist.</p>
-            <p>Write both in step 1 of the analysis, under <b>Research design</b>, or for all the plates at once in the
-              <b> Design</b> table of <b>Compare groups</b>. Nothing is calculated until every plate compared has its biological
-              replicate.</p>
-            <p>The default test is Welch’s, which does not assume equal variances, with the Holm correction when there are several
-              comparisons. With three replicates per group only large differences are likely to be detected. If your design has
-              pairs, blocks or two factors, press <b>Export CSV</b> and analyse it in R, Python or another program.</p>
           </section>
 
           <section id="qc" className="card">
@@ -418,7 +454,7 @@ export default function HelpPage() {
             <h2>Expert system</h2>
             <p>For each antibiogram the expert system checks the results of all its plates against the EUCAST expected
               resistant and susceptible phenotypes and the EUCAST expert rules (resistance mechanisms are in the
-              {" "}<a href="#phenotypes" onClick={go("phenotypes")}>Resistance phenotypes</a> panel). It shows messages such as:</p>
+              {" "}{link("phenotypes", "Resistance phenotypes")} panel). It shows messages such as:</p>
             <ul>
               <li><b>Unexpected susceptible / resistant</b>: a result that contradicts the intrinsic phenotype of the species; check the identification and the test.</li>
               <li><b>Resistance mechanism</b>: e.g. a positive cefoxitin screen in staphylococci (methicillin resistance).</li>
@@ -439,6 +475,9 @@ export default function HelpPage() {
               guidelines for detection of resistance mechanisms v2.01 (July 2017)</a> and the EUCAST guidance on the combination
               disk test for ESBL (2019) to all the plates of the antibiogram. Each phenotype shows its result, the step
               reached and, under <b>Why</b>, the zones that triggered it with the cut-off and section of the guideline.</p>
+            <p>The <b>screening</b> with the routine disks says what to investigate; the <b>confirmation</b> with combination disks gives a
+              presumptive result; <b>indeterminate</b> means that a test is missing, and the panel says which one.</p>
+            <details className="more"><summary>Cut-offs, combination disks and indeterminate results</summary>
             <ul>
               <li><b>Screening</b> uses the routine disks: a zone below the screening cut-off means "investigate", not "detected".
                 ESBL (Enterobacterales): cefotaxime 5 µg &lt; 21, ceftriaxone 30 µg &lt; 23, ceftazidime 10 µg &lt; 22 or
@@ -467,13 +506,17 @@ export default function HelpPage() {
                 other methods (gradient, colorimetric, immunochromatographic, molecular) are recorded under Supplementary tests and
                 take precedence (a carbapenemase of unknown type takes its type from the disks when they give one).</li>
             </ul>
-            <p><b>Worked example.</b> An <i>E. coli</i> with cefotaxime 5 µg 15 mm and ceftazidime 10 µg 18 mm is <i>ESBL screening
+            </details>
+            <details className="more"><summary>Worked example</summary>
+            <p>An <i>E. coli</i> with cefotaxime 5 µg 15 mm and ceftazidime 10 µg 18 mm is <i>ESBL screening
               positive</i>. Adding cefotaxime-clavulanic acid 5-10 µg (24 mm) and ceftazidime-clavulanic acid 10-10 µg (20 mm)
               gives +9 and +2 mm: <i>ESBL producer (presumptive)</i>, because cefotaxime increased ≥ 5 mm. A <i>K. pneumoniae</i> with
               meropenem 18 mm (&lt; 25 mm, always investigate) and meropenem + dipicolinic acid 25 mm (+7), + boronic acid
               19 mm (+1), + cloxacillin 18 mm (0) is, with a synergy cut-off of 5 mm from the package insert, a
               <i> metallo-β-lactamase (presumptive)</i>.</p>
-            <p><b>ESBL decision.</b> Open <i>ESBL decision</i> in the panel to set ESBL by hand when the laboratory knows
+            </details>
+            <details className="more"><summary>Set ESBL by hand (ESBL decision)</summary>
+            <p>Open <i>ESBL decision</i> in the panel to set ESBL by hand when the laboratory knows
               better than the disks: <i>ESBL producer (confirmed)</i>, e.g. confirmed by PCR elsewhere, or <i>Not an ESBL
               producer (excluded)</i>, an exception such as the chromosomal K1 enzyme of <i>K. oxytoca</i>. Write the reason.
               The manual decision takes precedence over the disks and the recorded tests; the automatic result is still
@@ -483,11 +526,60 @@ export default function HelpPage() {
               producers (detected or confirmed by hand), except temocillin, mecillinam, cefoxitin, cefiderocol and the
               inhibitor combinations, and an isolate excluded by hand is reported as tested. The decision, its reason and
               the policy are saved with the antibiogram, in the Excel export and in the backups.</p>
+            </details>
             <p>Phenotypes are presumptive results for infection control and surveillance: they never change the measured
               categories (only the ESBL reporting policy above changes the <b>Reported</b> column), and must be confirmed,
               genotypically for carbapenemases and whenever the result is unclear. They are in the
               Excel export (a section per antibiogram and a <i>Phenotypes</i> sheet) and their inputs (measurements and
               supplementary tests) are in the backups.</p>
+          </section>
+
+          <section id="compare" className="card">
+            <h2>Replicates and comparison of groups</h2>
+            <p>For research: do the zones differ between strains, treatments or compounds? <b>Compare groups</b>, in the experiment
+              view, answers in millimetres. It does not use the S/I/R categories, and a statistical difference is not a clinical one.</p>
+            <h3>Three words you need</h3>
+            <dl className="help-terms">
+              <dt>Group</dt><dd>A strain with a <b>condition</b>: what you change, for example <i>2% NaCl</i>.</dd>
+              <dt>Biological replicate</dt><dd>An independent culture. These are your data: n is the number of them.</dd>
+              <dt>Technical replicate</dt><dd>Several disks or plates of the same culture. They are averaged into one value.</dd>
+            </dl>
+            <p><b>Example.</b> You grow three cultures of a strain and put two cefotaxime disks on the plate of each one: n is 3, not 6.
+              Counting the six disks as independent would show differences that do not exist.</p>
+            <h3>How to do it</h3>
+            <ol>
+              <li>Save the plates as usual, in one experiment. Give each treatment its own antibiogram.</li>
+              <li>Open <b>Compare groups</b> and fill in the <b>Design</b> table: the condition of each antibiogram and the biological
+                replicate of each plate. If every plate comes from its own culture, press <b>Each plate is a biological
+                replicate</b>. Then <b>Save design</b>. (You can also write them in step 1, under <b>Research design</b>.)</li>
+              <li>Choose the disk, the groups and, if you have one, the control: with it, each group is compared only with the
+                control, which makes fewer comparisons.</li>
+              <li>Choose the method <b>before</b> looking at the results.</li>
+            </ol>
+            <p>Nothing is calculated until every plate compared has its biological replicate.</p>
+            <Figure src={compareView} caption="Compare groups with invented data: one dot per biological replicate, the mean and its 95% confidence interval; below, the tables." width={946} height={852} />
+            <p>In this example 4% NaCl gives larger zones than the control (+5.0 mm, between +4.1 and +5.8), while the data for 2% NaCl
+              (+0.7 mm, between −0.1 and +1.5) are not enough to say whether it changes them.</p>
+            <h3>How to read the result</h3>
+            <ul>
+              <li><b>Difference (mm)</b> and its <b>95% CI</b>: look at them first. They say how large the effect may be. If the interval
+                includes 0, the data are compatible with no difference.</li>
+              <li><b>p (Holm)</b>: use this one when there are several comparisons; it is corrected for all those of the disk. It is
+                not corrected for the other disks you test.</li>
+              <li><b>A large p does not prove that the zones are equal</b>: with three replicates only large differences are likely to
+                be detected.</li>
+              <li><b>Yellow messages</b> say what may change your conclusion: few replicates, disks without zone, paired data…</li>
+            </ul>
+            <h3>Which method?</h3>
+            <ul>
+              <li><b>Welch</b> (default) compares means and does not assume equal variances.</li>
+              <li><b>Ranks</b> (Mann-Whitney, Kruskal-Wallis) is an option when there are disks without zone or extreme values, but it
+                needs more replicates: with 3 against 3 the smallest possible p is 0.1.</li>
+              <li><b>Pairs, blocks or two factors</b> are not analysed here. Press <b>Export CSV</b> and use R, Python or another
+                program.</li>
+            </ul>
+            <p>The figure downloads as SVG or PNG; its caption is not in the PNG. The <b>text for the methods section</b> describes what
+              was done with your data: check it before using it.</p>
           </section>
 
           <section id="data" className="card">
@@ -499,8 +591,7 @@ export default function HelpPage() {
                 <p>This version runs entirely in your browser: images are analysed on your computer and there is no
                   AntibiogramJ server that receives them. Experiments, images and learned disk templates are stored in
                   this browser's storage (IndexedDB), only for this browser profile on this computer. They are sent
-                  only to your own Google Drive, and only if you connect it (see <a href="#drive" onClick={go("drive")}>Google
-                  Drive and phone</a>).</p>
+                  only to your own Google Drive, and only if you connect it (see {link("drive", "Google Drive and phone")}).</p>
                 <ul>
                   <li><b>Back up</b> (Experiments page) saves everything to a .zip file. Do it regularly, or save to Google Drive.</li>
                   <li><b>Restore</b> adds the experiments of a backup file (.zip, or .json from earlier versions); use it to move your data to another computer or browser.</li>
@@ -596,24 +687,38 @@ export default function HelpPage() {
           <section id="faq" className="card faq">
             <h2>FAQ and troubleshooting</h2>
             <details>
-              <summary>Dark mode</summary>
-              <p>The button at the right of the top bar (a half-filled circle, a sun or a moon) chooses the colours:
-                as the system (light or dark, the default), always light, or always dark; each click goes to the next. The choice is kept in this browser.</p>
-            </details>
-            <details>
               <summary>An antibiotic code is not recognised or is wrong</summary>
               <p>Choose the right antibiotic in step 4, or one of the <b>Read as</b> suggestions. Recognition depends on
                 the codes being sharp and readable: take the photo in focus, without glare on the disks, and avoid
                 heavily compressed images. Disks marked <span className="auto review">check</span> were not read with
                 confidence: always verify them. AntibiogramJ learns from the codes you confirm, so the same disks are
-                recognised better next time. If your antibiotic or disk content is not in the list, it is not in the
-                catalogue of the standards.</p>
+                recognised better next time. If your antibiotic is not in the list, add it to
+                {" "}{link("custom-antibiotics", "your own antibiotics")}.</p>
             </details>
             <details>
               <summary>A zone is missing, too small or too large</summary>
               <p>Drag the handle of the yellow circle in step 5 or type the diameter. Zones with fuzzy edges, overlapping
                 zones, swarming or microcolonies are hard to measure automatically: always check them. Read the edge as
                 indicated by the standard (EUCAST: the point of complete inhibition seen by the naked eye).</p>
+            </details>
+            <details>
+              <summary>I cannot save the plate</summary>
+              <p>Some zone is still marked <b>review</b>. Select it, adjust it or press <b>Confirm this zone</b>, and save again.</p>
+            </details>
+            <details>
+              <summary>All the zones are a little too small or too large</summary>
+              <p>The scale comes from the disks. Check in step 3 that each circle fits its disk, and that the <b>disk diameter</b> is that of
+                your disks, measured with a caliper.</p>
+            </details>
+            <details>
+              <summary>The category is “Not available”</summary>
+              <p>The standard has no zone breakpoint for that antibiotic, content and organism. Check the bacteria family, the content
+                of the disk and, if the breakpoint is only for some species, the genus and species. See {link("standards", "Standards and categories")}.</p>
+            </details>
+            <details>
+              <summary>Compare groups does not calculate anything</summary>
+              <p>Some plate has no biological replicate. Give it in the <b>Design</b> table and press <b>Save design</b>. A group with only
+                one biological replicate is shown but not compared.</p>
             </details>
             <details>
               <summary>A disk is missing, or something that is not a disk was detected</summary>
@@ -643,9 +748,22 @@ export default function HelpPage() {
                 laboratory's procedures. AntibiogramJ is not a certified medical device.</p>
             </details>
             <details>
+              <summary>Dark mode</summary>
+              <p>The button at the right of the top bar (a half-filled circle, a sun or a moon) chooses the colours:
+                as the system (light or dark, the default), always light, or always dark; each click goes to the next. The choice is kept in this browser.</p>
+            </details>
+            <details>
               <summary>Is there a Spanish version?</summary>
               <p>Not yet: the interface is in English.</p>
             </details>
+          </section>
+
+          <section id="cite" className="card">
+            <h2>How to cite</h2>
+            <p>If you use AntibiogramJ in a publication, please cite:</p>
+            <p>{CITATION.split("doi:")[0]}<a href={`https://doi.org/${CITATION.split("doi:")[1]}`} target="_blank" rel="noreferrer">doi:{CITATION.split("doi:")[1]}</a></p>
+            <p className="muted small">Say also that you used the web version, the breakpoint standard and its version, and whether you
+              corrected zones by hand.</p>
           </section>
         </div>
       </div>

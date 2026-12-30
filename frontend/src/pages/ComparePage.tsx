@@ -39,7 +39,7 @@ export default function ComparePage() {
       <div className="page-head">
         <div>
           <h1>Compare groups</h1>
-          <p className="muted">Zone diameters of {exp.name}, between strains, conditions or compounds.</p>
+          <p className="muted">Zone diameters of {exp.name}, between strains, conditions or compounds. <Link to="/help#compare">How it works</Link></p>
         </div>
         {plates && <div className="actions"><button onClick={exportCsv}>Export CSV</button></div>}
       </div>

@@ -269,11 +269,30 @@ button.link { border: 0; padding: 0; background: none; color: var(--accent); tex
 .theme-toggle { padding: 4px 6px; line-height: 0; border-color: transparent; color: var(--text); }
 .empty-actions { justify-content: center; margin-top: 16px; }
 .help-page { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; align-items: start; }
-.help-toc { position: sticky; top: 70px; display: flex; flex-direction: column; gap: 2px; font-size: 0.9rem; }
-.help-toc a { color: var(--muted); text-decoration: none; padding: 4px 10px; border-radius: 6px; border-left: 2px solid transparent; }
-.help-toc a:hover { color: var(--accent); border-left-color: var(--accent); background: var(--surface); }
+.help-toc { position: sticky; top: 60px; max-height: calc(100vh - 70px); overflow-y: auto; font-size: 0.9rem; }
+.help-toc summary { display: none; }
+.help-toc nav, .help-toc nav div { display: flex; flex-direction: column; gap: 1px; }
+.help-toc nav { gap: 10px; }
+.help-toc nav b { padding: 0 10px; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.help-toc a { color: var(--text); text-decoration: none; padding: 3px 10px; border-radius: 6px; border-left: 2px solid transparent; }
+.help-toc a:hover { color: var(--accent); background: var(--surface); }
+.help-toc a[aria-current] { color: var(--accent); border-left-color: var(--accent); background: var(--surface); font-weight: 600; }
+.help-search { position: relative; margin: 0 0 18px; }
+.help-search input { width: 100%; }
+.help-hits { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); max-height: 65vh; overflow-y: auto; box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
+.help-hits p { margin: 0 0 6px; }
+.help-hits ul { list-style: none; margin: 0; padding: 0; }
+.help-hits button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; border: 0; border-radius: 6px; background: none; color: var(--text); padding: 8px; font-weight: 400; white-space: normal; }
+.help-hits button:hover, .help-hits button:focus-visible { background: var(--surface-2); }
+.help-tasks { columns: 2; column-gap: 28px; }
+.help-found { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.help-terms { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 8px 0; }
+.help-terms dt { font-weight: 600; }
+.help-terms dd { margin: 0; }
+.more { border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; margin: 8px 0; }
+.more summary { color: var(--text); font-size: 0.95rem; font-weight: 600; }
 .help-body { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-.help-body section { scroll-margin-top: 70px; }
+.help-body [id], .help-body summary { scroll-margin-top: 70px; }
 .help-body h2 { margin-top: 0; }
 .help-body h3 { margin-top: 1.2em; }
 .help-body p, .help-body li { max-width: 75ch; }
@@ -308,7 +327,13 @@ button.link { border: 0; padding: 0; background: none; color: var(--accent); tex
 kbd { font: 0.85em ui-monospace, monospace; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
 @media (max-width: 900px) {
   .help-page { grid-template-columns: 1fr; }
-  .help-toc { position: static; flex-direction: row; flex-wrap: wrap; }
+  .help-toc { z-index: 10; top: 49px; max-height: 70vh; margin: 0 -4px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+  .help-toc summary { display: block; color: var(--text); font-weight: 600; }
+  .help-toc nav { margin-top: 10px; }
+  .help-toc a { padding: 7px 10px; }
+  .help-body [id], .help-body summary { scroll-margin-top: 110px; }
+  .help-terms { grid-template-columns: 1fr; gap: 2px; }
+  .help-terms dd { margin-bottom: 8px; }
   .dos { grid-template-columns: 1fr; }
   .cat-defs { grid-template-columns: 1fr; gap: 4px; }
   .cat-defs dd { margin-bottom: 8px; }
@@ -317,6 +342,9 @@ kbd { font: 0.85em ui-monospace, monospace; background: var(--surface-2); border
   .topbar-offline { display: none; }
   main { padding: 12px; }
   /* Not sticky on phones: the image of the wizard sticks to the top instead. */
+  .help-toc { top: 0; }
+  .help-tasks { columns: 1; }
+  .help-body [id], .help-body summary { scroll-margin-top: 60px; }
   .topbar { position: static; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); }
   .card { padding: 14px; }
 
