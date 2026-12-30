@@ -13,7 +13,7 @@ from ..cv import processing as cvp
 from ..db import get_db
 from ..excel import experiment_workbook
 from ..models import Antibiogram, Antibiotic, Breakpoint, Experiment, Family, Measurement, Plate, Standard, User, utcnow
-from ..schemas import (AntibiogramUpdate, ExperimentDetail, ExperimentIn, ExperimentOut, ExperimentSummary, HalosOut, PlateIn,
+from ..schemas import (AntibiogramUpdate, DesignUpdate, ExperimentDetail, ExperimentIn, ExperimentOut, ExperimentSummary, HalosOut, PlateIn,
                        PlateOut, PlateUpdate, PlateZonesIn, ReinterpretIn)
 from ..species import pick_breakpoint
 from ..standards import CATEGORIES, breakpoint_candidates, categorise, changed_case, set_by_hand
@@ -159,7 +159,7 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
             antibiogram = Antibiogram(experiment_id=copy.id, family_id=a.family_id, genus=a.genus, species=a.species,
                                       strain=a.strain, sample=a.sample, comments=a.comments,
                                       supplementary_tests=dict(a.supplementary_tests or {}), qc_strain=a.qc_strain, indication=a.indication,
-                                      specimen_date=a.specimen_date, specimen_type=a.specimen_type,
+                                      specimen_date=a.specimen_date, specimen_type=a.specimen_type, condition=a.condition,
                                       created_at=a.created_at)
             db.add(antibiogram)
             db.flush()
@@ -168,7 +168,8 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
                 plate = Plate(antibiogram_id=antibiogram.id, original_filename=p.original_filename,
                               image_path=storage.new_rel_path(f"plates/{user.id}", Path(p.image_path).suffix),
                               annotated_path=storage.new_rel_path(f"plates/{user.id}", ".jpg"),
-                              disk_mm=p.disk_mm, px_per_mm=p.px_per_mm, created_at=p.created_at)
+                              disk_mm=p.disk_mm, px_per_mm=p.px_per_mm, created_at=p.created_at,
+                              bio_replicate=p.bio_replicate)
                 db.add(plate)
                 db.flush()
                 annotations = []
@@ -218,6 +219,22 @@ def reinterpret_experiment(experiment_id: int, body: ReinterpretIn, db: Session 
     return copy
 
 
+@router.put("/experiments/{experiment_id}/design", status_code=204)
+def update_design(experiment_id: int, body: DesignUpdate, db: Session = Depends(get_db),
+                  user: User = Depends(current_user)):
+    """Conditions of antibiograms and biological replicates of plates, all or nothing."""
+    experiment = _experiment(db, user, experiment_id, full=True)
+    antibiograms = {a.id: a for a in experiment.antibiograms}
+    plates = {p.id: p for a in experiment.antibiograms for p in a.plates}
+    if any(x.id not in antibiograms for x in body.antibiograms) or any(x.id not in plates for x in body.plates):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _NOT_FOUND)
+    for x in body.antibiograms:
+        antibiograms[x.id].condition = x.condition
+    for x in body.plates:
+        plates[x.id].bio_replicate = x.bio_replicate
+    db.commit()
+
+
 # -------------------------------------------------------------- antibiograms
 @router.patch("/antibiograms/{antibiogram_id}", status_code=204)
 def update_antibiogram(antibiogram_id: int, body: AntibiogramUpdate, db: Session = Depends(get_db),
@@ -225,7 +242,8 @@ def update_antibiogram(antibiogram_id: int, body: AntibiogramUpdate, db: Session
     """Organism data (the family selects the breakpoints and cannot change) and supplementary tests."""
     antibiogram = _antibiogram(db, user, antibiogram_id)
     for field, value in body.model_dump().items():
-        setattr(antibiogram, field, value)
+        if field != "condition" or value is not None:
+            setattr(antibiogram, field, value)
     db.commit()
 
 
@@ -270,7 +288,7 @@ def create_plate(body: PlateIn, db: Session = Depends(get_db), user: User = Depe
     scale = px_per_mm([m.disk for m in body.measurements], body.disk_mm)
     plate = Plate(antibiogram_id=antibiogram.id, original_filename=upload.original_filename,
                   image_path=upload.working_path, annotated_path=storage.new_rel_path(f"plates/{user.id}", ".jpg"),
-                  disk_mm=body.disk_mm, px_per_mm=scale)
+                  disk_mm=body.disk_mm, px_per_mm=scale, bio_replicate=body.bio_replicate)
     db.add(plate)
     db.flush()
 

@@ -44,6 +44,7 @@ export const httpApi: Api = {
   deleteExperiment: (id) => request("DELETE", `/api/experiments/${id}`),
   deleteAntibiogram: (id) => request("DELETE", `/api/antibiograms/${id}`),
   updateAntibiogram: (id, data) => request("PATCH", `/api/antibiograms/${id}`, data),
+  updateDesign: (experimentId, data) => request("PUT", `/api/experiments/${experimentId}/design`, data),
   reinterpretExperiment: (id, data) => request("POST", `/api/experiments/${id}/reinterpret`, data),
   plate: (id) => request("GET", `/api/plates/${id}`),
   deletePlate: (id) => request("DELETE", `/api/plates/${id}`),

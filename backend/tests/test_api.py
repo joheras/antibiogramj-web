@@ -186,9 +186,10 @@ def test_full_analysis_flow(alice, bob):
                 "bacteria": {"family_id": families["Enterobacteriaceae"], "genus": "Escherichia",
                              "species": "coli", "strain": "7825", "sample": "1"}}
     assert bob.post("/api/plates", json=plate_in).status_code == 404  # bob cannot use alice's upload
-    r = alice.post("/api/plates", json=plate_in)
+    r = alice.post("/api/plates", json={**plate_in, "bio_replicate": " day  2 "})
     assert r.status_code == 201, r.text
     plate = r.json()
+    assert plate["bio_replicate"] == "day 2"
     assert len(plate["measurements"]) == 7
     assert alice.get(f"/api/plates/{plate['id']}/image?annotated=true").headers["content-type"] == "image/jpeg"
     assert alice.post(f"/api/analysis/uploads/{uid}/disks").status_code == 404  # upload consumed
@@ -229,6 +230,22 @@ def test_full_analysis_flow(alice, bob):
     assert "Susceptible, increased exposure" not in {c.value for c in wb["Summary"]["M"]}  # EUCAST 6.0: I = Intermediate
     assert {c.value for c in wb["Summary"]["V"]} == {None, "QC result"}  # not a QC strain
 
+    # Research design: conditions and biological replicates
+    plate_id = edited["plates"][0]["id"]
+    design = {"antibiograms": [{"id": ab_id, "condition": "  2%\tNaCl "}], "plates": [{"id": plate_id, "bio_replicate": "1"}]}
+    url = f"/api/experiments/{exp['id']}/design"
+    assert (edited["condition"], edited["plates"][0]["bio_replicate"]) == ("", "day 2")
+    assert bob.put(url, json=design).status_code == 404
+    assert alice.put(url, json={**design, "plates": [{"id": plate_id + 1000, "bio_replicate": "1"}]}).status_code == 404
+    assert alice.put(url, json={"plates": [{"id": plate_id, "bio_replicate": "x" * 21}]}).status_code == 422
+    assert alice.get(f"/api/experiments/{exp['id']}").json()["antibiograms"][0]["condition"] == "", "all or nothing"
+    assert alice.put(url, json=design).status_code == 204
+    assert alice.patch(f"/api/antibiograms/{ab_id}", json=update).status_code == 204  # a client without the field keeps it
+    designed = alice.get(f"/api/experiments/{exp['id']}").json()["antibiograms"][0]
+    assert (designed["condition"], designed["plates"][0]["bio_replicate"]) == ("2% NaCl", "1")
+    ws = load_workbook(BytesIO(alice.get(f"/api/experiments/{exp['id']}/export.xlsx").content))["Summary"]
+    assert [[c.value for c in row][-2:] for row in (ws[6], ws[7])] == [["Condition", "Biological replicate"], ["2% NaCl", "1"]]
+
     # Quality control: the antibiogram marked as E. coli ATCC 25922
     assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "qc_strain": "ATCC 99999"}).status_code == 422
     assert alice.patch(f"/api/antibiograms/{ab_id}", json={**update, "qc_strain": "ATCC 25922"}).status_code == 204
@@ -258,6 +275,8 @@ def test_full_analysis_flow(alice, bob):
     copy = r.json()
     assert copy["name"] == "E. coli 7825 (EUCAST 16.1)" and copy["reinterpreted_from"] == "E. coli 7825 (EUCAST 6.0)"
     assert copy["standard_id"] == eucast16["id"]
+    copied = alice.get(f"/api/experiments/{copy['id']}").json()["antibiograms"][0]
+    assert (copied["condition"], copied["plates"][0]["bio_replicate"]) == ("2% NaCl", "1")
     assert alice.get(f"/api/experiments/{exp['id']}").json() == before
     copied = alice.get(f"/api/experiments/{copy['id']}").json()
     assert copied["standard"]["version"] == "16.1"
@@ -461,7 +480,7 @@ def test_add_missing_columns():
         conn.execute(text("INSERT INTO antibiograms (id, genus) VALUES (1, 'Escherichia')"))
     add_missing_columns(engine)
     add_missing_columns(engine)  # idempotent (and tables that do not exist are skipped)
-    assert {"supplementary_tests", "qc_strain", "indication", "specimen_date", "specimen_type"} <= {c["name"] for c in inspect(engine).get_columns("antibiograms")}
+    assert {"supplementary_tests", "qc_strain", "indication", "specimen_date", "specimen_type", "condition"} <= {c["name"] for c in inspect(engine).get_columns("antibiograms")}
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE standards (id INTEGER PRIMARY KEY)"))
         conn.execute(text("CREATE TABLE plates (id INTEGER PRIMARY KEY)"))
@@ -470,7 +489,7 @@ def test_add_missing_columns():
     add_missing_columns(engine)
     assert {"original_standard_id", "original_category", "original_overridden"} <= {
         c["name"] for c in inspect(engine).get_columns("measurements")}
-    assert "edited_at" in {c["name"] for c in inspect(engine).get_columns("plates")}
+    assert {"edited_at", "bio_replicate"} <= {c["name"] for c in inspect(engine).get_columns("plates")}
     with engine.connect() as conn:
         assert conn.execute(text("SELECT supplementary_tests FROM antibiograms")).scalar() is None
         assert conn.execute(text("SELECT qc_strain FROM antibiograms")).scalar() == ""

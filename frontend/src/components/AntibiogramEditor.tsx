@@ -13,7 +13,7 @@ export default function AntibiogramEditor({ antibiogram: a, onSave, onCancel }: 
   const [data, setData] = useState<AntibiogramUpdate>({
     genus: a.genus, species: a.species, strain: a.strain, sample: a.sample, comments: a.comments,
     supplementary_tests: a.supplementary_tests, qc_strain: a.qc_strain, indication: a.indication ?? "",
-    specimen_date: a.specimen_date ?? "", specimen_type: a.specimen_type ?? "",
+    specimen_date: a.specimen_date ?? "", specimen_type: a.specimen_type ?? "", condition: a.condition ?? "",
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +42,7 @@ export default function AntibiogramEditor({ antibiogram: a, onSave, onCancel }: 
         <label>Strain<input value={data.strain} onChange={set("strain")} maxLength={100} /></label>
         <label>Sample<input value={data.sample} onChange={set("sample")} maxLength={100} /></label>
         <SpecimenFields value={data} onChange={(v) => setData({ ...data, ...v })} />
+        <label>Condition<input value={data.condition ?? ""} onChange={set("condition")} maxLength={100} placeholder="e.g. 2% NaCl (research design)" /></label>
       </div>
       <label>Indication
         <IndicationSelect value={data.indication ?? ""} onChange={(indication) => setData({ ...data, indication })} />

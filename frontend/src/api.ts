@@ -54,6 +54,8 @@ export interface Plate {
   created_at: string; measurements: Measurement[];
   /** When it was last corrected (pages/EditPlatePage.tsx). */
   edited_at?: string | null;
+  /** Biological replicate, an independent culture (design.ts); "" or absent when not given. */
+  bio_replicate?: string;
 }
 export interface Antibiogram {
   id: number; experiment_id: number; family: Family; genus: string; species: string; strain: string;
@@ -66,6 +68,8 @@ export interface Antibiogram {
   indication?: string;
   /** "2026-12-23" and id of specimens.ts; "" when not given. */
   specimen_date?: string; specimen_type?: string;
+  /** Treatment, mutant... that makes a group with the strain (design.ts); "" or absent when not given. */
+  condition?: string;
 }
 export interface ExperimentSummary {
   id: number; name: string; comments: string; standard_id: number; created_at: string;
@@ -91,12 +95,16 @@ export interface HaloResult {
 }
 export interface BacteriaIn {
   family_id: number; genus: string; species: string; strain: string; sample: string; comments: string; qc_strain: string;
-  indication?: string; specimen_date?: string; specimen_type?: string;
+  indication?: string; specimen_date?: string; specimen_type?: string; condition?: string;
 }
 export interface AntibiogramUpdate {
   genus: string; species: string; strain: string; sample: string; comments: string;
   supplementary_tests: Record<string, string>; qc_strain: string; indication?: string;
-  specimen_date?: string; specimen_type?: string;
+  specimen_date?: string; specimen_type?: string; condition?: string;
+}
+/** Conditions and biological replicates of an experiment ("" removes them); those not listed do not change. */
+export interface DesignUpdate {
+  antibiograms: { id: number; condition: string }[]; plates: { id: number; bio_replicate: string }[];
 }
 export interface MeasurementIn {
   antibiotic_id: number; breakpoint_id: number | null; disk: Circle; halo_r: number;
@@ -151,6 +159,8 @@ export interface Api {
   deleteExperiment(id: number): Promise<void>;
   deleteAntibiogram(id: number): Promise<void>;
   updateAntibiogram(id: number, data: AntibiogramUpdate): Promise<void>;
+  /** All or nothing: rejected if any of them is not of the experiment. */
+  updateDesign(experimentId: number, data: DesignUpdate): Promise<void>;
   plate(id: number): Promise<Plate>;
   deletePlate(id: number): Promise<void>;
   /** ``version``: the plate's edited_at, so that the browser does not show the image it had before a correction. */
@@ -175,7 +185,7 @@ export interface Api {
     Promise<{ px_per_mm: number; results: HaloResult[] }>;
   savePlate(data: {
     upload_id: string; antibiogram_id: number | null; experiment_id: number | null;
-    bacteria: BacteriaIn | null; disk_mm: number; measurements: MeasurementIn[];
+    bacteria: BacteriaIn | null; disk_mm: number; measurements: MeasurementIn[]; bio_replicate?: string;
   }): Promise<Plate>;
 
   /** Browser mode only: all data as one file, and restoring it. */

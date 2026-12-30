@@ -4,6 +4,7 @@
 import type { Antibiogram, ExperimentDetail, Measurement } from "./api.ts";
 import { roundMm } from "./interpretation.ts";
 import { specimen } from "./specimens.ts";
+import { usesDesign } from "./design.ts";
 import codes from "./whonetCodes.json" with { type: "json" };
 
 const ANTIBIOTICS: Record<string, string> = codes.antibiotics;
@@ -89,6 +90,7 @@ export function whonetExport(e: ExperimentDetail): WhonetExport {
   const typeByName = [...new Set(isolates.flatMap(({ a }) => { const s = specimen(a.specimen_type); return s && !s[2] ? [s[1]] : []; }))];
   const noOrganism = is((_, i) => !organisms[i].code);
   const genusOnly = [...new Set(isolates.filter((_, i) => organisms[i].code && !organisms[i].exact).map(({ a }) => name(a)))];
+  add(usesDesign(e) ? 1 : 0, "This experiment has conditions or biological replicates. WHONET is for surveillance: only one reading of each disk is exported per antibiogram, and the conditions are not. Use the CSV of Compare groups for research data.");
   add(noDate, `${count(noDate, "isolate")} without specimen date.`);
   add(noType, `${count(noType, "isolate")} without specimen type.`);
   add(noSample, `${count(noSample, "isolate")} without sample (the specimen number of WHONET).`);

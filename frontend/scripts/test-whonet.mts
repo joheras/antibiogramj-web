@@ -74,6 +74,8 @@ assert.equal(row(1).SPEC_NAME, "Cerebrospinal fluid");
 for (const text of ["1 isolate without specimen date", "Cerebrospinal fluid", "without organism code", "Ceftazidime 10", "(Cefoxitin)", "Meropenem-EDTA", "1 blank disk", "quality-control"])
   assert.ok(out.issues.some((i) => i.includes(text)), `${text}\n${out.issues.join("\n")}`);
 assert.ok(!out.issues.some((i) => i.includes("Cefotaxime")), "its content was read");
+const conditions = (e: ExperimentDetail) => whonetExport(e).issues.some((i) => i.includes("conditions or biological replicates"));
+assert.ok(!conditions(experiment) && conditions({ ...experiment, antibiograms: [{ ...experiment.antibiograms[0], condition: "2% NaCl" }] }));
 const lines = new TextDecoder("windows-1252").decode(whonetFile(out)).split("\r\n");
 assert.equal(lines.length, 4);
 assert.ok(lines[1].startsWith("C 7825\tMüller ?\t2026-12-20\tur\t"));

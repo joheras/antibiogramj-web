@@ -52,8 +52,8 @@ export default function ExperimentPage() {
   }
 
   async function updateAntibiogram(a: Antibiogram, data: Partial<AntibiogramUpdate>) {
-    const { genus, species, strain, sample, comments, supplementary_tests, qc_strain, indication, specimen_date, specimen_type } = a;
-    await api.updateAntibiogram(a.id, { genus, species, strain, sample, comments, supplementary_tests, qc_strain, indication, specimen_date, specimen_type, ...data });
+    const { genus, species, strain, sample, comments, supplementary_tests, qc_strain, indication, specimen_date, specimen_type, condition } = a;
+    await api.updateAntibiogram(a.id, { genus, species, strain, sample, comments, supplementary_tests, qc_strain, indication, specimen_date, specimen_type, condition, ...data });
     load();
   }
 
@@ -91,6 +91,7 @@ export default function ExperimentPage() {
           <Link className="button primary" to={`/experiments/${exp.id}/add-plate`}>Add plate</Link>
           {measurements.length > 0 && <Link className="button" to={`/experiments/${exp.id}/report`}>Print report</Link>}
           <button onClick={() => api.exportExperiment(exp.id, exp.name).then(download).catch((e) => setError(e.message))}>Export to Excel</button>
+          {measurements.length > 0 && <Link className="button" to={`/experiments/${exp.id}/compare`}>Compare groups</Link>}
           {measurements.length > 0 && <button onClick={() => setWhonet(!whonet)}>Export to WHONET…</button>}
           {measurements.length > 0 && <button onClick={() => setReinterpreting(!reinterpreting)}>Reinterpret with…</button>}
           {MODE === "browser" && <Suspense fallback={null}><SaveExperimentButton experimentId={exp.id} /></Suspense>}
@@ -127,6 +128,7 @@ export default function ExperimentPage() {
               <p className="muted">
                 {familyLabel(a.family.name, exp.standard)}
                 {a.strain && <> · strain {a.strain}</>}
+                {a.condition && <> · condition {a.condition}</>}
                 {a.sample && <> · sample {a.sample}</>}
                 {(a.specimen_type || a.specimen_date) && <> · {[specimenLabel(a.specimen_type).toLowerCase() || "specimen", a.specimen_date].filter(Boolean).join(" of ")}</>}
                 {a.indication && <> · {indicationLabel(a.indication)}</>}
@@ -149,7 +151,7 @@ export default function ExperimentPage() {
             {a.plates.map((p, i) => (
               <Link key={p.id} to={`/plates/${p.id}`} className="plate-thumb" title={p.original_filename}>
                 <AsyncImage load={() => api.plateImage(p.id, true, p.edited_at)} deps={[p.id, p.edited_at]} alt={`Plate ${i + 1}`} />
-                <span>Plate {i + 1}</span>
+                <span>Plate {i + 1}{p.bio_replicate && ` · replicate ${p.bio_replicate}`}</span>
               </Link>
             ))}
           </div>

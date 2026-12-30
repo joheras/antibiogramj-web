@@ -11,6 +11,7 @@ export interface WizardState {
   turns: number; donePlates: Circle[]; disks: Disk[]; diskMm: number; antibioticIds: (number | null)[]; choices: Choices;
   idents: Identification[]; blankDisks: string[]; lastBlank: number | null; readings: Reading[]; pxPerMm: number;
   source: PhotoSource | null;
+  bioReplicate?: string; // absent in drafts saved before it existed
 }
 
 export interface Draft {

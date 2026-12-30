@@ -411,3 +411,11 @@ tr.class-group td { background: var(--surface-2); font-weight: 600; font-size: 0
 /* Correcting a saved plate */
 .edit-tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .5rem 0; }
 .edit-tools label { flex: 0 1 9rem; margin: 0; }
+
+/* ---------------------------------------------------------- research design */
+.research-design { margin-top: 14px; }
+.research-design summary { cursor: pointer; font-weight: 600; }
+.design-table input { min-width: 9rem; }
+.design-table td { vertical-align: middle; }
+.design-thumb { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.design-thumb img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; }

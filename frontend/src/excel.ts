@@ -54,7 +54,8 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
     h("Antibiogram", "Family", "Genus", "Species", "Strain", "Sample", "Plate", "Antibiotic", "Antibiotic class", "Code", "Disk content",
       "Diameter (mm)", "Category", "Reported (expert rules)", "Microcolonies", "Interpretation", "Breakpoint case",
       "S limit (mm)", "R limit (mm)", "QC strain", "QC range (mm)", "QC target", "QC result", "Standard",
-      "Original standard", "Original category", "Blank disk", "Indication", "Restrictions of the breakpoint", "Specimen date", "Specimen type"),
+      "Original standard", "Original category", "Blank disk", "Indication", "Restrictions of the breakpoint", "Specimen date", "Specimen type",
+      "Condition", "Biological replicate"),
   ];
   const sheets: Sheet[] = [{ name: "Summary", rows: summary }];
   const phenotypeStyle: Record<PhenotypeStatus, "S" | "I" | "R"> = { positive: "R", "screen-positive": "I", indeterminate: "I", negative: "S" };
@@ -88,7 +89,7 @@ export function experimentSheets(e: ExperimentDetail, standards: Standard[] = []
           m.antibiotic.disk_content, m.diameter_mm, cat(m.category), reported(m), m.microcolonies ? "Yes" : "No", m.interpretation,
           (m.breakpoint?.case ?? "") + (m.previous_case ? ` [CHECK: was "${m.previous_case}"]` : ""), m.breakpoint?.susceptible ?? null, m.breakpoint?.resistant ?? null, ...qcCells(qc, m),
           source(m), ...original(m), m.blank_disk ? "Yes" : "No", indicationLabel(a.indication), limits(m),
-          a.specimen_date ?? "", specimenLabel(a.specimen_type)]);
+          a.specimen_date ?? "", specimenLabel(a.specimen_type), a.condition ?? "", p.bio_replicate ?? ""]);
         rows.push([diskName(m), antibioticClass(m.antibiotic), cat(m.category), reported(m), m.microcolonies ? "Yes" : "No",
           m.interpretation, m.diameter_mm, p.id, ...(qc ? qcCells(qc, m).slice(1) : []), source(m),
           ...original(m), limits(m)]);

@@ -37,6 +37,7 @@ It comes in two flavours built from the same React frontend:
 | – | **Quality control** with the EUCAST QC strains (QC Tables v 16.0) and **photo quality checks** (see below) |
 | – | **Reinterpretation** of an experiment with another standard or version, keeping the original results (see below) |
 | – | **Printable report** of each antibiogram, to print or save as PDF |
+| – | **Research design**: conditions and biological replicates, **comparison of groups** (Welch or ranks, Holm), figure and CSV for R or Python (see below) |
 | – | **Export to WHONET** with the zone diameters, for surveillance ([docs/whonet.md](docs/whonet.md)) |
 | – | **Custom antibiotics** with breakpoints of the lab (manual or Excel import), **blank disks**, and the same antibiotic on several disks (see below) |
 | Desktop only | **Phones and tablets**: touch editing (pinch-zoom, larger handles), camera capture, compact layout; the browser version installs as an app (PWA) and works offline |
@@ -169,6 +170,19 @@ remain readable by older versions when they have no custom antibiotics). In step
 disk** (impregnated by the lab): it is not identified nor learned as a template. The same antibiotic may be on several
 disks: every reading is kept, the rules use the most resistant one and warn about discordant readings. Details in
 [docs/custom-antibiotics.md](docs/custom-antibiotics.md).
+
+### Replicates and comparison of groups
+
+`pages/ComparePage.tsx` (*Compare groups*), the same in both versions; everything is computed in the browser.
+
+* **Design** (`src/design.ts`): `condition` of the antibiogram and `bio_replicate` of the plate, both optional
+  (`PUT /api/experiments/{id}/design` saves them all at once). A group is genus, species, strain and condition. Technical
+  replicates have no field: readings with the same group, disk and biological replicate are averaged.
+* **Replicates are never assumed**: without them nothing is calculated.
+* **Statistics** (`src/stats.ts`, no dependencies): Welch's t test and ANOVA by default; exact Mann-Whitney and Kruskal-Wallis as
+  an alternative; Holm within each disk. `test:stats` checks them against SciPy and statsmodels.
+* **CSV** (`src/csv.ts`): one row per zone. The Excel summary has the two fields in its last columns.
+* In the browser version the empty fields are not stored, so the experiments saved before them keep their sync hash.
 
 ### Expert system
 

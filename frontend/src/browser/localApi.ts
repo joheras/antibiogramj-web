@@ -7,6 +7,7 @@ import {
   type ExperimentSummary, type Family, type HaloResult, type Identification, type Plate, type Standard, type User,
 } from "../api";
 import { cleanIndication } from "../indication";
+import { cleanLabel, CONDITION_MAX, REPLICATE_MAX, withLabel } from "../design";
 import { cleanDate, cleanSpecimen } from "../specimens";
 import { pickBreakpoint, type Isolate } from "../breakpointSpecies";
 import { cleanCustomAntibiotic, customKey } from "../customAntibiotics";
@@ -159,6 +160,7 @@ interface AntibiogramRec {
   qc_strain?: string; // added after the first release
   indication?: string; // idem
   specimen_date?: string; specimen_type?: string; // idem
+  condition?: string; // only when given (withLabel)
 }
 
 /** Only EUCAST QC strains of qc.ts ("" = clinical isolate). */
@@ -186,13 +188,14 @@ interface MeasurementRec {
 interface PlateRec {
   id: number; antibiogram_id: number; experiment_id: number; original_filename: string; disk_mm: number;
   px_per_mm: number; created_at: string; edited_at?: string; image_key: string; annotated_key: string; measurements: MeasurementRec[];
+  bio_replicate?: string; // only when given (withLabel)
 }
 interface TemplateRec { id?: number; antibiotic_id: number; blob_key: string }
 
 function toPlate(p: PlateRec): Plate {
   const { image_key: _i, annotated_key: _a, ...rest } = p;
   return {
-    ...rest,
+    ...rest, bio_replicate: cleanLabel(p.bio_replicate, REPLICATE_MAX),
     measurements: p.measurements.map((m, i) => ({
       id: p.id * 1000 + i, antibiotic: antibioticById.get(m.antibiotic_id) ?? unknownAntibiotic(m.antibiotic_id),
       breakpoint: m.breakpoint_id !== null ? breakpointById.get(m.breakpoint_id) ?? null : null,
@@ -213,7 +216,7 @@ async function experimentDetail(id: number): Promise<ExperimentDetail> {
   for (const a of antibiograms.sort((x, y) => x.id - y.id)) {
     const plates = await db.getAll<PlateRec>("plates", "antibiogram_id", a.id);
     const { family_id, supplementary_tests, qc_strain, indication, specimen_date, specimen_type, ...rest } = a;
-    result.push({ ...rest, supplementary_tests: supplementary_tests ?? {}, qc_strain: qc_strain ?? "", indication: cleanIndication(indication),
+    result.push({ ...rest, condition: cleanLabel(a.condition, CONDITION_MAX), supplementary_tests: supplementary_tests ?? {}, qc_strain: qc_strain ?? "", indication: cleanIndication(indication),
       specimen_date: cleanDate(specimen_date), specimen_type: cleanSpecimen(specimen_type), family: familyById.get(family_id)!, plates: plates.sort((x, y) => x.id - y.id).map(toPlate) });
   }
   return { ...e, reinterpreted_from: e.reinterpreted_from ?? null, standard: standardById.get(e.standard_id)!, antibiograms: result };
@@ -508,12 +511,30 @@ export const localApi: Api = {
       const a = await db.txGet<AntibiogramRec>(tx, "antibiograms", id);
       if (!a) throw notFound();
       await db.put(tx, "antibiograms", {
-        ...a, genus: data.genus.slice(0, 100), species: data.species.slice(0, 100), strain: data.strain.slice(0, 100),
+        ...(data.condition === undefined ? a : withLabel(a, "condition", data.condition, CONDITION_MAX)), genus: data.genus.slice(0, 100), species: data.species.slice(0, 100), strain: data.strain.slice(0, 100),
         sample: data.sample.slice(0, 100), comments: data.comments.slice(0, 1000),
         supplementary_tests: cleanTests(data.supplementary_tests), qc_strain: cleanQc(data.qc_strain),
         indication: cleanIndication(data.indication),
         specimen_date: cleanDate(data.specimen_date), specimen_type: cleanSpecimen(data.specimen_type),
       });
+    });
+  },
+
+  async updateDesign(experimentId, data) {
+    await db.write(["antibiograms", "plates"], async (tx) => {
+      const antibiograms = new Map((await db.txGetAll<AntibiogramRec>(tx, "antibiograms", "experiment_id", experimentId)).map((a) => [a.id, a]));
+      const plates = new Map<number, PlateRec>();
+      for (const id of antibiograms.keys()) for (const p of await db.txGetAll<PlateRec>(tx, "plates", "antibiogram_id", id)) plates.set(p.id, p);
+      for (const { id, condition } of data.antibiograms) {
+        const a = antibiograms.get(id);
+        if (!a) throw notFound(); // the transaction is undone
+        await db.put(tx, "antibiograms", withLabel(a, "condition", condition, CONDITION_MAX));
+      }
+      for (const { id, bio_replicate } of data.plates) {
+        const p = plates.get(id);
+        if (!p) throw notFound();
+        await db.put(tx, "plates", withLabel(p, "bio_replicate", bio_replicate, REPLICATE_MAX));
+      }
     });
   },
 
@@ -753,7 +774,7 @@ export const localApi: Api = {
     } else if (body.experiment_id !== null && body.bacteria) {
       if (!(await db.get("experiments", body.experiment_id))) throw notFound();
       if (!familyById.has(body.bacteria.family_id)) throw invalid("Unknown bacteria family");
-      antibiogram = { experiment_id: body.experiment_id, ...body.bacteria, qc_strain: cleanQc(body.bacteria.qc_strain), indication: cleanIndication(body.bacteria.indication),
+      antibiogram = { experiment_id: body.experiment_id, ...withLabel(body.bacteria, "condition", body.bacteria.condition, CONDITION_MAX), qc_strain: cleanQc(body.bacteria.qc_strain), indication: cleanIndication(body.bacteria.indication),
         specimen_date: cleanDate(body.bacteria.specimen_date), specimen_type: cleanSpecimen(body.bacteria.specimen_type), created_at: now() };
     } else {
       throw invalid("Give an antibiogram, or an experiment and the bacteria data");
@@ -815,7 +836,7 @@ export const localApi: Api = {
         disk_mm: body.disk_mm, px_per_mm: scale, created_at: now(), image_key: imageKey, annotated_key: annotatedKey,
         measurements,
       };
-      return db.put(tx, "plates", plate);
+      return db.put(tx, "plates", withLabel(plate, "bio_replicate", body.bio_replicate, REPLICATE_MAX));
     });
     URL.revokeObjectURL(upload.original);
     URL.revokeObjectURL(upload.working);

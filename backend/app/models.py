@@ -143,6 +143,7 @@ class Antibiogram(Base):
     indication: Mapped[str] = mapped_column(String(20), default="")  # indication.INDICATIONS
     specimen_date: Mapped[str] = mapped_column(String(10), default="")  # "2026-12-23" or ""
     specimen_type: Mapped[str] = mapped_column(String(20), default="")  # SPECIMENS in frontend/src/specimens.ts
+    condition: Mapped[str] = mapped_column(String(100), default="")  # treatment, mutant... (frontend/src/design.ts)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     experiment: Mapped[Experiment] = relationship(back_populates="antibiograms")
@@ -163,6 +164,7 @@ class Plate(Base):
     px_per_mm: Mapped[float] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # last correction
+    bio_replicate: Mapped[str] = mapped_column(String(20), default="")  # independent culture; "" when not given
 
     antibiogram: Mapped[Antibiogram] = relationship(back_populates="plates")
 

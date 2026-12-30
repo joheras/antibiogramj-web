@@ -5,6 +5,7 @@ import { applyUpdate, promptInstall, usePwa } from "./pwa";
 import { ThemeToggle } from "./theme";
 import { type Catalog, SessionContext } from "./session";
 import AuthPage from "./pages/AuthPage";
+import ComparePage from "./pages/ComparePage";
 import ExperimentsPage from "./pages/ExperimentsPage";
 import ExperimentPage from "./pages/ExperimentPage";
 import HelpPage from "./pages/HelpPage";
@@ -96,6 +97,7 @@ export default function App() {
           <Route path="/experiments/:id" element={<ExperimentPage />} />
           <Route path="/experiments/:id/add-plate" element={<WizardPage />} />
           <Route path="/experiments/:id/report" element={<ReportPage />} />
+          <Route path="/experiments/:id/compare" element={<ComparePage />} />
           <Route path="/plates/:id" element={<PlatePage />} />
           <Route path="/plates/:id/edit" element={<EditPlatePage />} />
           <Route path="/antibiotics" element={<AntibioticsPage />} />

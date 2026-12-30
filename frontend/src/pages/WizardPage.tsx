@@ -12,6 +12,7 @@ import { speciesStatus, type Isolate } from "../breakpointSpecies";
 import { antibioticGroups } from "../customAntibiotics";
 import CategoryBadge from "../components/CategoryBadge";
 import { exampleBacteria, exampleFile } from "../example";
+import { usesDesign } from "../design";
 import { draftKey, dropDraft, loadDraft, saveDraft, type Draft, type WizardState } from "../draft";
 import { clearHandoff, currentHandoff, photoDone, plateSaved, type PhotoSource } from "../handoff";
 import { genusSuggestions, organismOf, speciesSuggestions } from "../expertRules";
@@ -51,6 +52,7 @@ export default function WizardPage() {
   // Step 0
   const [target, setTarget] = useState<"new" | number>("new");
   const [bacteria, setBacteria] = useState<BacteriaIn>({ family_id: 0, genus: "", species: "", strain: "", sample: "", comments: "", qc_strain: "", indication: "", specimen_date: "", specimen_type: "" });
+  const [bioReplicate, setBioReplicate] = useState(""); // of the next plate only
   const [file, setFile] = useState<File | null>(null);
   const [upload, setUpload] = useState<UploadResult | null>(null);
   // Step 1
@@ -133,7 +135,7 @@ export default function WizardPage() {
   useEffect(() => {
     if (!upload || !file || !expCreated || saved.current) return;
     const state: WizardState = { step, target, bacteria, crop, autoContrast, turns, donePlates, disks, diskMm, antibioticIds, choices,
-      idents, blankDisks: [...blankDisks], lastBlank, readings, pxPerMm, source };
+      idents, blankDisks: [...blankDisks], lastBlank, readings, pxPerMm, source, bioReplicate };
     const write = async () => {
       await saveDraft({ key, experiment: expCreated, saved_at: Date.now(), state }, file);
       if (pending.current === write) pending.current = null;
@@ -142,7 +144,7 @@ export default function WizardPage() {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void write().catch(() => undefined), 300);
   }, [upload, file, expCreated, key, step, target, bacteria, crop, autoContrast, turns, donePlates, disks, diskMm, antibioticIds, choices,
-    idents, blankDisks, lastBlank, readings, pxPerMm, source]);
+    idents, blankDisks, lastBlank, readings, pxPerMm, source, bioReplicate]);
   useEffect(() => {
     // Asks before leaving only if the draft could not be stored (or not yet).
     const leaving = (e: BeforeUnloadEvent) => { if (pending.current) e.preventDefault(); };
@@ -172,7 +174,7 @@ export default function WizardPage() {
       setWorking((w) => res && { ...res, version: (w?.version ?? 0) + 1 });
     }
     nextId = Math.max(nextId, lastDiskNumber([...s.disks, ...s.readings.map((r) => r.of.disk)]));
-    setFile(found!.file); setTarget(s.target); setBacteria(s.bacteria); setTurns(s.turns); setDonePlates(s.donePlates);
+    setFile(found!.file); setTarget(s.target); setBacteria(s.bacteria); setBioReplicate(s.bioReplicate ?? ""); setTurns(s.turns); setDonePlates(s.donePlates);
     setCrop(s.crop); setAutoContrast(s.autoContrast); setDisks(s.disks); setDiskMm(s.diskMm);
     setAntibioticIds(s.antibioticIds); setChoices(s.choices); setIdents(s.idents);
     setBlankDisks(new Set(s.blankDisks)); setLastBlank(s.lastBlank); setReadings(s.readings); setPxPerMm(s.pxPerMm);
@@ -300,7 +302,7 @@ export default function WizardPage() {
       antibiogram_id: target === "new" ? null : target,
       experiment_id: target === "new" ? experimentId : null,
       bacteria: target === "new" ? bacteria : null,
-      disk_mm: diskMm,
+      disk_mm: diskMm, bio_replicate: bioReplicate,
       measurements: disks.map((d, i) => ({
         antibiotic_id: antibioticIds[i]!, breakpoint_id: readings[i].breakpoint_id,
         disk: { cx: d.cx, cy: d.cy, r: d.r }, halo_r: readings[i].halo_r,
@@ -310,6 +312,7 @@ export default function WizardPage() {
       })),
     });
     saved.current = true;
+    setBioReplicate(""); // another plate of the photo may be of another culture: it is not assumed
     await forgetDraft();
     if (source) {
       await photoDone(source);
@@ -386,6 +389,7 @@ export default function WizardPage() {
       {step === 0 && (
         <StepOrganism
           exp={exp} target={target} setTarget={setTarget} bacteria={bacteria} setBacteria={setBacteria}
+          bioReplicate={bioReplicate} setBioReplicate={setBioReplicate}
           file={file} setFile={pickFile} onNext={toPreprocessing} onExample={loadExample} busy={!!busy}
         />
       )}
@@ -560,11 +564,12 @@ export default function WizardPage() {
 }
 
 // ------------------------------------------------------------------ step 0
-function StepOrganism({ exp, target, setTarget, bacteria, setBacteria, file, setFile, onNext, onExample, busy }: {
+function StepOrganism({ exp, target, setTarget, bacteria, setBacteria, bioReplicate, setBioReplicate, file, setFile, onNext, onExample, busy }: {
   exp: ExperimentDetail; target: "new" | number; setTarget: (t: "new" | number) => void;
-  bacteria: BacteriaIn; setBacteria: (b: BacteriaIn) => void; file: File | null; setFile: (f: File | null) => void;
+  bacteria: BacteriaIn; setBacteria: (b: BacteriaIn) => void; bioReplicate: string; setBioReplicate: (v: string) => void; file: File | null; setFile: (f: File | null) => void;
   onNext: () => void; onExample: () => void; busy: boolean;
 }) {
+  const [designOpen, setDesignOpen] = useState(() => usesDesign(exp) || !!bioReplicate || !!bacteria.condition);
   const { catalog } = useSession();
   const set = (k: keyof BacteriaIn) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setBacteria({ ...bacteria, [k]: k === "family_id" ? Number(e.target.value) : e.target.value });
@@ -620,6 +625,19 @@ function StepOrganism({ exp, target, setTarget, bacteria, setBacteria, file, set
             <datalist id="species-list">{speciesSuggestions(bacteria.genus, distinct("species")).map((g) => <option key={g} value={g} />)}</datalist>
           </div>
         )}
+        <details className="research-design" open={designOpen} onToggle={(e) => setDesignOpen(e.currentTarget.open)}>
+          <summary>Research design (optional)</summary>
+          <p className="muted small">To compare strains or treatments afterwards in <b>Compare groups</b>.</p>
+          <div className="form-grid">
+            {target === "new" && (
+              <label>Condition<input value={bacteria.condition ?? ""} onChange={set("condition")} maxLength={100} placeholder="e.g. 2% NaCl" /></label>
+            )}
+            <label>Biological replicate of this plate
+              <input value={bioReplicate} onChange={(e) => setBioReplicate(e.target.value)} maxLength={20} placeholder="e.g. 1" />
+              <span className="muted small">An independent culture. Plates or disks of the same culture have the same replicate.</span>
+            </label>
+          </div>
+        </details>
       </section>
       <section>
         <h2>Plate image</h2>

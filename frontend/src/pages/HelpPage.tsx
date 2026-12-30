@@ -22,6 +22,7 @@ const SECTIONS = [
   ["photos", "Taking good photos"],
   ["workflow", "Step by step"],
   ["results", "Results and export"],
+  ["compare", "Replicates and groups"],
   ["qc", "Quality control"],
   ["standards", "Standards and categories"],
   ["custom-antibiotics", "Your own antibiotics and blank disks"],
@@ -324,6 +325,28 @@ export default function HelpPage() {
               last). The order is the same in the experiment and plate views and is remembered in this browser. The Excel
               export has an <i>Antibiotic class</i> column.</p>
             <Figure src={experimentView} caption="Experiment view of the example, with the expert-system messages." height={846} />
+          </section>
+
+          <section id="compare" className="card">
+            <h2>Replicates and comparison of groups</h2>
+            <p>For research: <b>Compare groups</b>, in the experiment view, compares the zone diameters between strains,
+              conditions or compounds. It is separate from the S/I/R categories: a statistical difference in millimetres is not a
+              clinical category.</p>
+            <ul>
+              <li><b>Condition:</b> what you change, for example <i>2% NaCl</i> or a mutant. A <b>group</b> is a strain with a condition.</li>
+              <li><b>Biological replicate:</b> an independent culture. Give each one a number or a date.</li>
+              <li><b>Technical replicate:</b> several disks or plates of the same culture. Give them the same biological
+                replicate: they are averaged.</li>
+            </ul>
+            <p><b>Example.</b> You grow three cultures of a strain and put two cefotaxime disks on the plate of each one. That is three
+              biological replicates, not six: the plates are replicates 1, 2 and 3, and the two disks of each plate are averaged.
+              Counting the six disks as independent would show differences that do not exist.</p>
+            <p>Write both in step 1 of the analysis, under <b>Research design</b>, or for all the plates at once in the
+              <b> Design</b> table of <b>Compare groups</b>. Nothing is calculated until every plate compared has its biological
+              replicate.</p>
+            <p>The default test is Welch’s, which does not assume equal variances, with the Holm correction when there are several
+              comparisons. With three replicates per group only large differences are likely to be detected. If your design has
+              pairs, blocks or two factors, press <b>Export CSV</b> and analyse it in R, Python or another program.</p>
           </section>
 
           <section id="qc" className="card">

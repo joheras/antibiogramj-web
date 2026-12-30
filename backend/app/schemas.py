@@ -1,7 +1,8 @@
+import re
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from . import qc
 
@@ -174,6 +175,15 @@ def _known_qc_strain(value: str) -> str:
     return value
 
 
+def _label(value):
+    """Text of a design field: without control characters nor spare spaces (cleanLabel in frontend/src/design.ts)."""
+    return re.sub(r"[\x00-\x1f\x7f\s]+", " ", value).strip() if isinstance(value, str) else value
+
+
+Condition = Annotated[str, BeforeValidator(_label), Field(max_length=100)]
+BioReplicate = Annotated[str, BeforeValidator(_label), Field(max_length=20)]
+
+
 class BacteriaIn(BaseModel):
     family_id: int
     genus: str = Field(default="", max_length=100)
@@ -185,6 +195,7 @@ class BacteriaIn(BaseModel):
     indication: Indication = ""
     specimen_date: str = Field(default="", max_length=10)
     specimen_type: SpecimenType = ""
+    condition: Condition = ""
 
     _qc = field_validator("qc_strain")(_known_qc_strain)
     _date = field_validator("specimen_date")(_iso_date)
@@ -231,6 +242,7 @@ class PlateOut(ORM):
     px_per_mm: float
     created_at: datetime
     edited_at: datetime | None = None
+    bio_replicate: str = ""
     measurements: list[MeasurementOut]
 
 
@@ -270,6 +282,7 @@ class AntibiogramOut(ORM):
     indication: str = ""
     specimen_date: str = ""
     specimen_type: str = ""
+    condition: str = ""
     plates: list[PlateOut]
 
     @field_validator("supplementary_tests", mode="before")
@@ -294,6 +307,7 @@ class AntibiogramUpdate(BaseModel):
     indication: Indication = ""
     specimen_date: str = Field(default="", max_length=10)
     specimen_type: SpecimenType = ""
+    condition: Condition | None = None  # None (clients before this field): it does not change
 
     _qc = field_validator("qc_strain")(_known_qc_strain)
     _date = field_validator("specimen_date")(_iso_date)
@@ -309,6 +323,23 @@ class AntibiogramUpdate(BaseModel):
             if result not in SUPPLEMENTARY_TESTS.get(key, set()):
                 raise ValueError(f"Unknown supplementary test result: {key}={result}")
         return value
+
+
+class ConditionIn(BaseModel):
+    id: int
+    condition: Condition
+
+
+class ReplicateIn(BaseModel):
+    id: int
+    bio_replicate: BioReplicate
+
+
+class DesignUpdate(BaseModel):
+    """Conditions and biological replicates of an experiment; those not listed do not change."""
+
+    antibiograms: list[ConditionIn] = Field(default_factory=list, max_length=5000)
+    plates: list[ReplicateIn] = Field(default_factory=list, max_length=5000)
 
 
 class ExperimentDetail(ExperimentOut):
@@ -436,6 +467,7 @@ class PlateIn(BaseModel):
     bacteria: BacteriaIn | None = None
     disk_mm: float = Field(default=6.0, gt=0, le=50)
     measurements: list[MeasurementIn] = Field(min_length=1, max_length=40)
+    bio_replicate: BioReplicate = ""
 
 
 # ---------------------------------------------------------- editing a plate
